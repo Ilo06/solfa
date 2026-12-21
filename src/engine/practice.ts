@@ -1,11 +1,11 @@
 /**
  * The smallest practice loop: one random natural note, wait for the right key.
- * Pure TypeScript. The adaptive scheduler (stage 4) will replace `pickNote`.
+ * Pure TypeScript. Guided sessions choose notes with `session.ts`; `pickNote` serves the free drill.
  */
 
 import { diatonicIndex, naturalMidi } from '../notation/pitch.ts'
 import type { Clef } from '../notation/types.ts'
-import { itemIdFor, type NewAttempt } from '../storage/types.ts'
+import { itemIdFor, type Accidental, type NewAttempt } from '../storage/types.ts'
 
 export type ClefChoice = Clef | 'both'
 
@@ -13,6 +13,8 @@ export interface TargetNote {
   clef: Clef
   pitch: string
   midi: number
+  /** Natural when absent. */
+  accidental?: Accidental
 }
 
 const RANGE: Record<Clef, [string, string]> = { treble: ['C4', 'A5'], bass: ['E2', 'C4'] }
@@ -63,15 +65,16 @@ export function press(trial: Trial, midi: number, time: number): { trial: Trial;
 /** The record to store once the right note has been found. */
 export function toAttempt(trial: Trial, sessionId: string, exerciseId: string): NewAttempt {
   const { target, playedNotes, firstPressAt, shownAt } = trial
+  const accidental = target.accidental ?? 'natural'
   if (firstPressAt === null || playedNotes.at(-1) !== target.midi) {
     throw new Error('The trial is not finished')
   }
   return {
     sessionId,
     exerciseId,
-    itemId: itemIdFor(target.clef, target.pitch),
+    itemId: itemIdFor(target.clef, target.pitch, accidental),
     pitch: target.pitch,
-    accidental: 'natural',
+    accidental,
     targetMidi: target.midi,
     clef: target.clef,
     hand: target.clef === 'treble' ? 'right' : 'left',

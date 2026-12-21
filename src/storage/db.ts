@@ -1,9 +1,10 @@
 import { Dexie, type EntityTable } from 'dexie'
-import type { Attempt, Session } from './types.ts'
+import type { Attempt, Session, Setting } from './types.ts'
 
 export type SolfaDb = Dexie & {
   attempts: EntityTable<Attempt, 'id'>
   sessions: EntityTable<Session, 'id'>
+  settings: EntityTable<Setting, 'key'>
 }
 
 export function createDb(name = 'solfa'): SolfaDb {
@@ -13,5 +14,6 @@ export function createDb(name = 'solfa'): SolfaDb {
     attempts: '++id, itemId, shownAt, sessionId',
     sessions: 'id, startedAt',
   })
+  db.version(2).stores({ settings: 'key' })
   return db
 }

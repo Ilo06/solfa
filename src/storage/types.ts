@@ -44,6 +44,19 @@ export interface Session {
   level: string
 }
 
+export interface Setting {
+  key: string
+  value: unknown
+}
+
+/** Where you are in the curriculum. */
+export interface Progress {
+  /** Level being practised. */
+  levelIndex: number
+  /** Furthest level you have opened; you can return to any level up to it. */
+  highestIndex: number
+}
+
 export function itemIdFor(clef: Clef, pitch: string, accidental: Accidental = 'natural'): string {
   return `note:${clef}:${pitch}:${accidental}`
 }

@@ -1,5 +1,5 @@
 import { createDb, type SolfaDb } from './db.ts'
-import type { Attempt, NewAttempt, Session } from './types.ts'
+import type { Attempt, NewAttempt, Progress, Session } from './types.ts'
 
 /** Storage behind an interface, so IndexedDB can later be swapped for SQLite (Tauri). */
 export interface AttemptRepository {
@@ -15,11 +15,25 @@ export interface AttemptRepository {
   sessions(): Promise<Session[]>
 }
 
-export class DexieAttemptRepository implements AttemptRepository {
+export interface ProgressRepository {
+  progress(): Promise<Progress>
+  saveProgress(progress: Progress): Promise<void>
+}
+
+export class DexieAttemptRepository implements AttemptRepository, ProgressRepository {
   private readonly db: SolfaDb
 
   constructor(db: SolfaDb = createDb()) {
     this.db = db
+  }
+
+  async progress(): Promise<Progress> {
+    const stored = await this.db.settings.get('progress')
+    return (stored?.value as Progress | undefined) ?? { levelIndex: 0, highestIndex: 0 }
+  }
+
+  async saveProgress(progress: Progress): Promise<void> {
+    await this.db.settings.put({ key: 'progress', value: progress })
   }
 
   addAttempt(attempt: NewAttempt): Promise<number> {

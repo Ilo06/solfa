@@ -39,3 +39,12 @@ describe('DexieAttemptRepository', () => {
     expect(await repo.sessions()).toEqual([sessions[0]])
   })
 })
+
+describe('progress', () => {
+  it('starts at the first level and keeps what is saved', async () => {
+    const repo = new DexieAttemptRepository(createDb('test-progress'))
+    expect(await repo.progress()).toEqual({ levelIndex: 0, highestIndex: 0 })
+    await repo.saveProgress({ levelIndex: 1, highestIndex: 2 })
+    expect(await repo.progress()).toEqual({ levelIndex: 1, highestIndex: 2 })
+  })
+})

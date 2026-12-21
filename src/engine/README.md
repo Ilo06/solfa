@@ -29,3 +29,5 @@ response to "fast but wrong".
 
 `simulator.ts` (import it directly) plays a crude fake learner. It checks that the rules react as
 intended, not how fast a person learns.
+
+The Practice screen uses these through `state/practice.ts` (sessions) and `state/level.ts` (level and unlocking).

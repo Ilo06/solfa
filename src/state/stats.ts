@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { DexieAttemptRepository, sampleHistory } from '../storage/index.ts'
-import type { AttemptRepository, Attempt, Session } from '../storage/index.ts'
+import type { AttemptRepository, ProgressRepository, Attempt, Session } from '../storage/index.ts'
 
 /** One repository for the whole app. */
-export const attemptRepository: AttemptRepository = new DexieAttemptRepository()
+export const attemptRepository: AttemptRepository & ProgressRepository = new DexieAttemptRepository()
 
 export interface History {
   attempts: readonly Attempt[]
