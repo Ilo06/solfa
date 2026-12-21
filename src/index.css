@@ -1,13 +1,102 @@
 @import "tailwindcss";
+@import "@fontsource-variable/eb-garamond/wght.css";
+@import "@fontsource-variable/eb-garamond/wght-italic.css";
+
+/* The app is a bound score: a blue cover (the desk) holding one page of music paper. */
+@theme {
+  --color-cover: #33445f;
+  --color-cover-soft: #c3cde0;
+  --color-paper: #fdfcf8;
+  --color-ink: #191b21;
+  --color-muted: #5d616c;
+  --color-rule: #d8d5cb;
+  --color-pencil: #a53a26;
+  --font-serif: "EB Garamond Variable", "EB Garamond", Garamond, Georgia, serif;
+}
 
 :root {
-  color-scheme: dark;
+  color-scheme: light;
 }
 
 body {
   margin: 0;
-  background-color: #09090b;
-  color: #e4e4e7;
-  font-family: system-ui, 'Segoe UI', Roboto, sans-serif;
+  min-height: 100vh;
+  background-color: var(--color-cover);
+  color: var(--color-ink);
+  font-family: var(--font-serif);
+  font-size: 18px;
+  line-height: 1.45;
+  font-variant-numeric: lining-nums tabular-nums;
   -webkit-font-smoothing: antialiased;
+}
+
+@layer base {
+  h1 {
+    font-size: 2.4rem;
+    font-weight: 500;
+    line-height: 1.1;
+    text-align: center;
+  }
+  h2 {
+    font-size: 1.45rem;
+    font-weight: 500;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-cover);
+    outline-offset: 2px;
+  }
+  button:not(:disabled),
+  summary,
+  select {
+    cursor: pointer;
+  }
+}
+
+/* A page with the edges of the pages underneath. */
+.page {
+  background: var(--color-paper);
+  border-radius: 2px;
+  box-shadow:
+    0 3px 0 -1px #e9e6dc,
+    0 4px 0 -1px #9aa2b1,
+    0 7px 0 -3px #e2dfd5,
+    0 18px 40px rgb(10 16 30 / 0.35);
+}
+
+.btn {
+  border: 1px solid var(--color-rule);
+  border-radius: 3px;
+  padding: 0.15rem 0.8rem;
+  background: transparent;
+}
+.btn:hover {
+  border-color: var(--color-cover);
+}
+.btn[aria-pressed="true"] {
+  background: var(--color-cover);
+  border-color: var(--color-cover);
+  color: var(--color-paper);
+}
+
+/* Table-of-contents dot leaders between a note and its time. */
+.leader {
+  flex: 1;
+  border-bottom: 2px dotted var(--color-rule);
+  margin: 0 0.6rem 0.35rem;
+}
+
+table.ledger {
+  width: 100%;
+  text-align: left;
+  border-collapse: collapse;
+}
+table.ledger th {
+  font-weight: 400;
+  font-style: italic;
+  color: var(--color-muted);
+}
+table.ledger th,
+table.ledger td {
+  padding: 0.15rem 0.5rem 0.15rem 0;
+  border-bottom: 1px solid var(--color-rule);
 }

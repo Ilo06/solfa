@@ -66,23 +66,25 @@ export function NotationDemoScreen() {
   const first = stamps[0]
 
   return (
-    <main className="mx-auto max-w-4xl space-y-4 p-6">
-      <div className="flex flex-wrap items-center gap-2">
+    <div className="space-y-5">
+      <h1>Notation</h1>
+      <div className="flex flex-wrap items-center justify-center gap-2">
         {Object.keys(EXERCISES).map((key) => (
           <button
             key={key}
             type="button"
             onClick={() => setName(key)}
-            className={`rounded border px-3 py-1 text-sm ${key === name ? 'border-zinc-300 bg-zinc-100 text-zinc-900' : 'border-zinc-700 text-zinc-300'}`}
+            className="btn"
+            aria-pressed={key === name}
           >
             {key}
           </button>
         ))}
       </div>
 
-      <div ref={host} className="overflow-x-auto rounded-lg bg-white p-4 shadow" />
+      <div ref={host} className="overflow-x-auto py-2" />
 
-      <div className="flex flex-wrap items-center gap-2 text-sm text-zinc-300">
+      <div className="flex flex-wrap items-center gap-2">
         <label>
           Note index{' '}
           <input
@@ -90,7 +92,7 @@ export function NotationDemoScreen() {
             min={0}
             value={index}
             onChange={(e) => setIndex(Number(e.target.value))}
-            className="w-16 rounded border border-zinc-700 bg-zinc-900 px-2 py-1"
+            className="btn w-16"
           />
         </label>
         {STATES.map((state) => (
@@ -98,21 +100,21 @@ export function NotationDemoScreen() {
             key={state}
             type="button"
             onClick={() => rendered.current?.highlightNote(index, state)}
-            className="rounded border border-zinc-700 px-3 py-1 hover:bg-zinc-800"
+            className="btn"
           >
             {state}
           </button>
         ))}
-        <button type="button" onClick={() => rendered.current?.clearHighlights()} className="rounded border border-zinc-700 px-3 py-1 hover:bg-zinc-800">
+        <button type="button" onClick={() => rendered.current?.clearHighlights()} className="btn">
           clear all
         </button>
       </div>
 
-      <p className="font-mono text-xs text-zinc-500">
+      <p className="text-base italic text-muted">
         {first
           ? `render→frame ${(first.frameStart - first.renderedAt).toFixed(1)} ms · frame→paint ${(first.paintedAt - first.frameStart).toFixed(1)} ms · shownAt ${first.paintedAt.toFixed(1)}`
           : 'waiting for first paint…'}
       </p>
-    </main>
+    </div>
   )
 }

@@ -24,7 +24,7 @@ export function Keyboard({ active, low = 21, high = 108 }: KeyboardProps) {
 
   return (
     <div
-      className="relative h-36 w-full select-none overflow-hidden rounded-md border border-zinc-700 bg-zinc-800"
+      className="relative h-36 w-full select-none overflow-hidden shrink-0 rounded-sm border border-ink bg-paper"
       role="img"
       aria-label="Piano keyboard"
     >
@@ -35,8 +35,8 @@ export function Keyboard({ active, low = 21, high = 108 }: KeyboardProps) {
           return (
             <div
               key={midi}
-              className={`flex h-full flex-1 items-end justify-center border-r border-zinc-300 pb-1 text-[9px] last:border-r-0 ${
-                isActive ? 'bg-emerald-400 text-emerald-950' : 'bg-zinc-100 text-zinc-500'
+              className={`flex h-full flex-1 items-end justify-center border-r border-rule pb-1 text-[9px] last:border-r-0 ${
+                isActive ? 'bg-cover-soft text-ink' : 'bg-white text-muted'
               }`}
             >
               {isC ? describeNote(midi).sharpName : ''}
@@ -47,8 +47,8 @@ export function Keyboard({ active, low = 21, high = 108 }: KeyboardProps) {
       {blacks.map(({ midi, whitesBefore }) => (
         <div
           key={midi}
-          className={`absolute top-0 h-[62%] rounded-b-sm border border-zinc-950 ${
-            active.has(midi) ? 'bg-emerald-500' : 'bg-zinc-900'
+          className={`absolute top-0 h-[62%] rounded-b-sm border border-ink ${
+            active.has(midi) ? 'bg-cover' : 'bg-ink'
           }`}
           style={{
             left: `${whitesBefore * whiteWidth - blackWidth / 2}%`,

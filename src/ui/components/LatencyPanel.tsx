@@ -28,30 +28,30 @@ export function LatencyPanel({ stats, onReset }: LatencyPanelProps) {
   const note = verdict(stats)
 
   return (
-    <section className="rounded-md border border-zinc-800 bg-zinc-900 p-4">
+    <section className="border-t border-rule pt-3">
       <div className="mb-3 flex items-center justify-between">
-        <h2 className="text-sm font-medium text-zinc-300">Latency check</h2>
+        <h2 className="text-xl">Latency check</h2>
         <button
           type="button"
           onClick={onReset}
-          className="rounded border border-zinc-700 px-2 py-1 text-xs text-zinc-300 hover:bg-zinc-800"
+          className="btn text-base"
         >
           Reset
         </button>
       </div>
-      <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+      <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-base">
         {rows.map(([label, value]) => (
           <div key={label} className="contents">
-            <dt className="text-zinc-500">{label}</dt>
-            <dd className="text-right font-mono text-zinc-200">{value}</dd>
+            <dt className="text-muted">{label}</dt>
+            <dd className="text-right">{value}</dd>
           </div>
         ))}
       </dl>
-      <p className="mt-3 text-xs leading-relaxed text-zinc-500">
+      <p className="mt-3 text-base text-muted">
         Play some notes. Each sample is the delay between the MIDI message timestamp and the moment the app
         handled it. Screen paint time is not included; it is measured later in the notation module.
       </p>
-      {note && <p className="mt-2 text-xs text-emerald-400">{note}</p>}
+      {note && <p className="mt-2 text-base text-cover">{note}</p>}
     </section>
   )
 }

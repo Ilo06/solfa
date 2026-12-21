@@ -1,25 +1,37 @@
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router'
 import { DebugScreen } from './ui/screens/DebugScreen.tsx'
 import { NotationDemoScreen } from './ui/screens/NotationDemoScreen.tsx'
+import { StatsScreen } from './ui/screens/StatsScreen.tsx'
 
 const linkClass = ({ isActive }: { isActive: boolean }) =>
-  `rounded px-3 py-1 text-sm ${isActive ? 'bg-zinc-800 text-zinc-100' : 'text-zinc-400 hover:text-zinc-200'}`
+  `rounded-t-sm px-4 py-1 ${isActive ? 'bg-paper text-ink' : 'text-cover-soft hover:text-white'}`
 
 function App() {
   return (
     <BrowserRouter>
-      <nav className="flex gap-1 border-b border-zinc-800 px-4 py-2">
-        <NavLink to="/" end className={linkClass}>
-          Notation
-        </NavLink>
-        <NavLink to="/debug" className={linkClass}>
-          Debug MIDI
-        </NavLink>
-      </nav>
-      <Routes>
-        <Route path="/" element={<NotationDemoScreen />} />
-        <Route path="/debug" element={<DebugScreen />} />
-      </Routes>
+      <div className="mx-auto max-w-5xl px-3 pb-12 sm:px-6">
+        <header className="flex flex-wrap items-end justify-between gap-3 pt-5">
+          <span className="pb-1 text-3xl italic text-white">Solfa</span>
+          <nav className="flex gap-1">
+            <NavLink to="/" end className={linkClass}>
+              Statistics
+            </NavLink>
+            <NavLink to="/notation" className={linkClass}>
+              Notation
+            </NavLink>
+            <NavLink to="/debug" className={linkClass}>
+              Keyboard
+            </NavLink>
+          </nav>
+        </header>
+        <main className="page px-5 py-10 sm:px-14">
+          <Routes>
+            <Route path="/" element={<StatsScreen />} />
+            <Route path="/notation" element={<NotationDemoScreen />} />
+            <Route path="/debug" element={<DebugScreen />} />
+          </Routes>
+        </main>
+      </div>
     </BrowserRouter>
   )
 }
