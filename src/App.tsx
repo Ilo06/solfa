@@ -1,6 +1,7 @@
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router'
 import { DebugScreen } from './ui/screens/DebugScreen.tsx'
 import { NotationDemoScreen } from './ui/screens/NotationDemoScreen.tsx'
+import { PracticeScreen } from './ui/screens/PracticeScreen.tsx'
 import { StatsScreen } from './ui/screens/StatsScreen.tsx'
 
 const linkClass = ({ isActive }: { isActive: boolean }) =>
@@ -14,6 +15,9 @@ function App() {
           <span className="pb-1 text-3xl italic text-white">Solfa</span>
           <nav className="flex gap-1">
             <NavLink to="/" end className={linkClass}>
+              Practice
+            </NavLink>
+            <NavLink to="/stats" className={linkClass}>
               Statistics
             </NavLink>
             <NavLink to="/notation" className={linkClass}>
@@ -26,7 +30,8 @@ function App() {
         </header>
         <main className="page px-5 py-10 sm:px-14">
           <Routes>
-            <Route path="/" element={<StatsScreen />} />
+            <Route path="/" element={<PracticeScreen />} />
+            <Route path="/stats" element={<StatsScreen />} />
             <Route path="/notation" element={<NotationDemoScreen />} />
             <Route path="/debug" element={<DebugScreen />} />
           </Routes>

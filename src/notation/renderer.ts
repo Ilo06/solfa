@@ -192,7 +192,7 @@ export function renderExercise(exercise: Exercise, options: RenderOptions): Rend
   const probeClef: Clef = grand ? 'treble' : (exercise.clef as Clef)
   const bareStart = new Stave(0, 0, 400).getNoteStartX()
   const withClefAndKey = probe(probeClef, exercise.keySignature)
-  const withTime = probe(probeClef, exercise.keySignature, timeSpec(exercise))
+  const withTime = options.hideTimeSignature ? withClefAndKey : probe(probeClef, exercise.keySignature, timeSpec(exercise))
 
   const leftMargin = MARGIN_X + (grand ? BRACE_ROOM : 0)
   const available = width - leftMargin - MARGIN_X
@@ -217,8 +217,11 @@ export function renderExercise(exercise: Exercise, options: RenderOptions): Rend
 
   // ---- 3. Draw.
   container.replaceChildren()
+  // VexFlow's resize() pins the container to the unscaled width, which clips or misaligns a scaled drawing.
+  const containerWidth = container.style?.width ?? ''
   const renderer = new Renderer(container as HTMLDivElement, Renderer.Backends.SVG)
   renderer.resize(width, height)
+  if (container.style) container.style.width = containerWidth
   const context = renderer.getContext()
   const svg = container.querySelector('svg')
   if (!svg) throw new Error('VexFlow did not create an SVG element')
@@ -247,7 +250,7 @@ export function renderExercise(exercise: Exercise, options: RenderOptions): Rend
           stave.addClef(staffBuild.clef)
           stave.addKeySignature(exercise.keySignature)
         }
-        if (measureIndex === 0) stave.addTimeSignature(timeSpec(exercise))
+        if (measureIndex === 0 && !options.hideTimeSignature) stave.addTimeSignature(timeSpec(exercise))
         if (measureIndex === lastMeasure) stave.setEndBarType(BarlineType.END)
         stave.setStyle({ strokeStyle: theme.staff, fillStyle: theme.staff, lineWidth: 1 })
         stave.setDefaultLedgerLineStyle(ledgerStyle)

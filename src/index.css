@@ -69,7 +69,10 @@ body {
   padding: 0.15rem 0.8rem;
   background: transparent;
 }
-.btn:hover {
+.btn:disabled {
+  opacity: 0.45;
+}
+.btn:enabled:hover {
   border-color: var(--color-cover);
 }
 .btn[aria-pressed="true"] {

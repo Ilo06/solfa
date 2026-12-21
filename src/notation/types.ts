@@ -170,6 +170,8 @@ export interface RenderOptions {
   width?: number
   /** Zoom factor applied to the whole drawing. Default 1. */
   scale?: number
+  /** Leave out the time signature (single-note reading drills). */
+  hideTimeSignature?: boolean
   /** Force a number of measures per line instead of filling the width. */
   measuresPerSystem?: number
   /** Override part of the bright default theme. */
