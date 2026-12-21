@@ -1,7 +1,8 @@
-import { DebugScreen } from './ui/screens/DebugScreen.tsx'
+// import { DebugScreen } from './ui/screens/DebugScreen.tsx'
+import { NotationDemoScreen } from './ui/screens/NotationDemoScreen.tsx'
 
 function App() {
-  return <DebugScreen />
+  return <NotationDemoScreen  />
 }
 
 export default App
