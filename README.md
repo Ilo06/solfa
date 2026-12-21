@@ -1,75 +1,81 @@
-# React + TypeScript + Vite
+# Solfa
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+A desktop web app for learning to read piano sheet music with a MIDI keyboard.
+A note appears on the staff, you play it, and Solfa records how fast and how accurately you read it.
 
-Currently, two official plugins are available:
+It is a personal learning tool: single user, no account, no server. Everything stays in your browser.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Requirements
 
-## React Compiler
+- Node.js (a recent LTS; developed with Node 22)
+- Chrome or Edge (Solfa uses the Web MIDI API)
+- A MIDI keyboard (velocity sensitivity is not needed)
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Getting started
 
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```bash
+npm install
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+Open the URL printed by Vite, plug in your keyboard and allow MIDI access when the browser asks.
+MIDI only works on `localhost` or over HTTPS.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Screens
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+| Screen | Path | What it does |
+|---|---|---|
+| Practice | `/` | One random note at a time (treble, bass or both). Wait for the right key, then the next note. |
+| Statistics | `/stats` | Reading time on the staff, weekly curve, slowest and mastered notes, last session. |
+| Notation | `/notation` | Demo of the staff rendering and highlighting. |
+| Keyboard | `/debug` | Choose a MIDI input, see the notes you play, check latency. |
+
+Practice currently uses natural notes only: C4 to A5 in treble, E2 to C4 in bass.
+You must play the exact octave. Statistics has a **Show sample data** button to preview it before you have any history.
+
+## How answers are measured
+
+- **Right first time:** the first key pressed was the correct one.
+- **Reading time:** from the moment the note is painted to your key press. Only right first answers under 10 s count.
+- **Mastered:** at least 5 recent attempts, 90% right over the last 10, and a median time under 2 s.
+
+## Your data
+
+Attempts and sessions are stored in IndexedDB, in the browser you practise with.
+Clearing the site's data erases your history, and there is no backup or export yet.
+
+## Scripts
+
+| Command | What it does |
+|---|---|
+| `npm run dev` | Development server |
+| `npm run build` | Type check and production build |
+| `npm run preview` | Serve the production build |
+| `npm test` | Run the tests (Vitest) |
+| `npm run test:watch` | Tests in watch mode |
+| `npm run lint` | ESLint |
+
+## Project structure
 
 ```
+src/
+├─ midi/       Web MIDI input, note names, latency
+├─ notation/   VexFlow rendering, highlighting, paint timestamps
+├─ engine/     Pure TypeScript practice logic
+├─ storage/    Dexie / IndexedDB and statistics queries
+├─ state/      React hooks connecting the modules
+└─ ui/         Screens and components
+tests/
+```
+
+Stack: React, TypeScript, Vite, Tailwind CSS, VexFlow, Dexie.
+The design and roadmap are described in [`Solfa-Architecture.md`](Solfa-Architecture.md).
+
+## Roadmap
+
+- [x] MIDI input
+- [x] Notation rendering
+- [x] Storage and statistics
+- [ ] Adaptive engine (spaced repetition)
+- [ ] Curriculum: accidentals, rhythm, two hands
+- [ ] Chords, arpeggios, MusicXML import, data export/import
