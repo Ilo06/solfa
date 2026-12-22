@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { DEFAULT_LEVELS } from '../src/engine/curriculum.ts'
 import { AVERAGE_LEARNER, simulate } from '../src/engine/simulator.ts'
 
 const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length
@@ -12,7 +13,7 @@ describe('simulated learners', () => {
   it('improves and reaches the last level', () => {
     for (const seed of SEEDS) {
       const { days, levelIndex } = simulate({ days: 60, seed })
-      expect(levelIndex).toBe(4)
+      expect(levelIndex).toBe(DEFAULT_LEVELS.length - 1)
       expect(mean(days.slice(-10).map((d) => d.accuracy))).toBeGreaterThan(0.9)
       expect(days.every((d) => d.exercises === 100)).toBe(true)
     }

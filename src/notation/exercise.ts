@@ -35,6 +35,7 @@ import type {
 // --- builders ----------------------------------------------------------------------------------
 
 export interface EventExtras {
+  finger?: number
   dots?: 0 | 1 | 2
   hand?: NoteHand
 }

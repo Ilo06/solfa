@@ -21,21 +21,21 @@ function level(id: string, title: string, notes: [Clef, string][]): Level {
   return { id, title, itemIds: notes.map(([clef, pitch]) => noteItem(clef, pitch).id) }
 }
 
+/** (a) five-finger positions, anchors first, then (b) the full staff and ledger lines. */
 export const DEFAULT_LEVELS: readonly Level[] = [
-  level('anchors', 'Anchor notes', [['treble', 'C4'], ['treble', 'G4'], ['bass', 'F3']]),
-  level('neighbors', 'Around the anchors', [
-    ['treble', 'D4'], ['treble', 'F4'], ['treble', 'A4'], ['bass', 'E3'], ['bass', 'G3'], ['bass', 'C4'],
+  level('anchors', 'Anchors: middle C, treble G, bass F', [['treble', 'C4'], ['treble', 'G4'], ['bass', 'F3']]),
+  level('right-position', 'Right hand, five notes from middle C', [['treble', 'D4'], ['treble', 'E4'], ['treble', 'F4']]),
+  level('left-position', 'Left hand, five notes from C3', [['bass', 'C3'], ['bass', 'D3'], ['bass', 'E3'], ['bass', 'G3']]),
+  level('neighbors', 'Around the positions', [
+    ['treble', 'A4'], ['treble', 'B4'], ['bass', 'A3'], ['bass', 'B3'], ['bass', 'C4'],
   ]),
-  level('staff-treble', 'Rest of the treble staff', [
-    ['treble', 'E4'], ['treble', 'B4'], ['treble', 'C5'], ['treble', 'D5'], ['treble', 'E5'], ['treble', 'F5'],
-  ]),
-  level('staff-bass', 'Rest of the bass staff', [
-    ['bass', 'D3'], ['bass', 'C3'], ['bass', 'A3'], ['bass', 'B2'], ['bass', 'A2'], ['bass', 'G2'],
-  ]),
-  level('ledger', 'Ledger lines and edges', [
-    ['treble', 'G5'], ['treble', 'A5'], ['bass', 'B3'], ['bass', 'F2'], ['bass', 'E2'],
-  ]),
+  level('staff-treble', 'Rest of the treble staff', [['treble', 'C5'], ['treble', 'D5'], ['treble', 'E5'], ['treble', 'F5']]),
+  level('staff-bass', 'Rest of the bass staff', [['bass', 'B2'], ['bass', 'A2'], ['bass', 'G2']]),
+  level('ledger', 'Ledger lines and edges', [['treble', 'G5'], ['treble', 'A5'], ['bass', 'F2'], ['bass', 'E2']]),
 ]
+
+/** Level index in the five-level ladder of stage 4, mapped to this one (stored progress). */
+export const LEGACY_LEVEL_INDEX: readonly number[] = [0, 1, 3, 5, 6]
 
 export interface UnlockCondition {
   name: 'mastery' | 'accuracy' | 'speed'

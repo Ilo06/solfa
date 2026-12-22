@@ -41,10 +41,17 @@ describe('DexieAttemptRepository', () => {
 })
 
 describe('progress', () => {
-  it('starts at the first level and keeps what is saved', async () => {
+  it('starts empty and keeps each track apart', async () => {
     const repo = new DexieAttemptRepository(createDb('test-progress'))
-    expect(await repo.progress()).toEqual({ levelIndex: 0, highestIndex: 0 })
-    await repo.saveProgress({ levelIndex: 1, highestIndex: 2 })
-    expect(await repo.progress()).toEqual({ levelIndex: 1, highestIndex: 2 })
+    expect(await repo.trackProgress()).toEqual({})
+    await repo.saveTrackProgress('notes', { levelIndex: 1, highestIndex: 2 })
+    await repo.saveTrackProgress('rhythm', { levelIndex: 0, highestIndex: 0 })
+    expect((await repo.trackProgress()).notes).toEqual({ levelIndex: 1, highestIndex: 2 })
+  })
+
+  it('carries over progress saved before there were tracks', async () => {
+    const db = createDb('test-legacy')
+    await db.settings.put({ key: 'progress', value: { levelIndex: 2, highestIndex: 4 } })
+    expect(await new DexieAttemptRepository(db).trackProgress()).toEqual({ notes: { levelIndex: 3, highestIndex: 6 } })
   })
 })

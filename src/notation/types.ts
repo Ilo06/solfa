@@ -57,6 +57,8 @@ interface EventBase {
 
 export interface NoteEvent extends EventBase, Tone {
   kind: 'note'
+  /** Fingering hint, 1 (thumb) to 5, drawn above the right hand and below the left. */
+  finger?: number
 }
 
 /** Several tones sounding together. Order in `notes` does not matter. */
@@ -170,6 +172,8 @@ export interface RenderOptions {
   width?: number
   /** Zoom factor applied to the whole drawing. Default 1. */
   scale?: number
+  /** More measures follow: close the last one with a plain bar line, not the final one. */
+  continues?: boolean
   /** Leave out the time signature (single-note reading drills). */
   hideTimeSignature?: boolean
   /** Force a number of measures per line instead of filling the width. */

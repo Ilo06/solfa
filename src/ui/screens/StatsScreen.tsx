@@ -9,6 +9,7 @@ import {
   weeklyProgress,
   type NoteStats,
 } from '../../storage/index.ts'
+import { ExerciseStats, RhythmStats } from '../components/OtherStats.tsx'
 import { ResponseTimeChart } from '../components/ResponseTimeChart.tsx'
 import { StaffHeatmap } from '../components/StaffHeatmap.tsx'
 import { noteLabel, percent, seconds, shortDate } from '../format.ts'
@@ -36,7 +37,8 @@ function LastSession({ history }: { history: History }) {
 
 function Report({ history }: { history: History }) {
   const [itemId, setItemId] = useState('')
-  const { attempts } = history
+  // Staff statistics are about single notes; other exercises have their own tables.
+  const attempts = history.attempts.filter((a) => a.itemId.startsWith('note:'))
   const notes = statsPerNote(attempts)
   const slowest = slowestNotes(attempts, 6)
   const mastered = masteredNotes(attempts)
@@ -46,7 +48,7 @@ function Report({ history }: { history: History }) {
 
   return (
     <>
-      <LastSession history={history} />
+      <LastSession history={{ sessions: history.sessions, attempts }} />
 
       <section className="mt-10 border-t border-rule pt-6">
         <h2>Reading time on the staff</h2>
@@ -130,6 +132,8 @@ function Report({ history }: { history: History }) {
         </section>
       </div>
 
+      <ExerciseStats attempts={history.attempts} />
+
       <details className="mt-10 border-t border-rule pt-4">
         <summary className="text-muted">Every note</summary>
         <table className="ledger mt-2">
@@ -191,6 +195,7 @@ export function StatsScreen() {
         ) : (
           <Report history={history} />
         ))}
+      {!sample && <RhythmStats />}
     </div>
   )
 }

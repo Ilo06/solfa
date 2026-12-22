@@ -1,20 +1,20 @@
-import { DEFAULT_LEVELS } from '../../engine/curriculum.ts'
-import type { LevelState } from '../../state/level.ts'
+import type { LevelState } from '../../state/progress.ts'
 
 export function LevelPanel({ level, onGoTo }: { level: LevelState; onGoTo: (index: number) => void }) {
   const { levelIndex, highestIndex } = level.progress
-  const hasNext = levelIndex < DEFAULT_LEVELS.length - 1
-  const canUnlock = hasNext && levelIndex === highestIndex && level.unlock.ready
+  const count = level.titles.length
+  const hasNext = levelIndex < count - 1
+  const canUnlock = hasNext && levelIndex === highestIndex && level.ready
 
   return (
     <section className="mx-auto max-w-md text-left" aria-label="Level">
       <h2 className="text-center">
-        Level {levelIndex + 1} of {DEFAULT_LEVELS.length}: {DEFAULT_LEVELS[levelIndex].title}
+        Level {levelIndex + 1} of {count}: {level.titles[levelIndex]}
       </h2>
 
       {hasNext && levelIndex === highestIndex && (
         <ul className="mt-3 text-muted">
-          {level.unlock.conditions.map((c) => (
+          {level.conditions.map((c) => (
             <li key={c.name} className="flex gap-2">
               <span className={c.met ? 'text-ink' : ''} aria-label={c.met ? 'Met' : 'Not met yet'}>
                 {c.met ? '✓' : '○'}

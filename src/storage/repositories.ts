@@ -1,5 +1,6 @@
+import { LEGACY_LEVEL_INDEX } from '../engine/curriculum.ts'
 import { createDb, type SolfaDb } from './db.ts'
-import type { Attempt, NewAttempt, Progress, Session } from './types.ts'
+import type { Attempt, NewAttempt, NewRhythmAttempt, Progress, RhythmAttempt, Session, TrackProgress } from './types.ts'
 
 /** Storage behind an interface, so IndexedDB can later be swapped for SQLite (Tauri). */
 export interface AttemptRepository {
@@ -16,24 +17,46 @@ export interface AttemptRepository {
 }
 
 export interface ProgressRepository {
-  progress(): Promise<Progress>
-  saveProgress(progress: Progress): Promise<void>
+  trackProgress(): Promise<TrackProgress>
+  saveTrackProgress(track: string, progress: Progress): Promise<void>
 }
 
-export class DexieAttemptRepository implements AttemptRepository, ProgressRepository {
+export interface RhythmRepository {
+  addRhythmAttempt(attempt: NewRhythmAttempt): Promise<void>
+  /** Oldest first. */
+  rhythmAttempts(): Promise<RhythmAttempt[]>
+}
+
+export class DexieAttemptRepository implements AttemptRepository, ProgressRepository, RhythmRepository {
   private readonly db: SolfaDb
 
   constructor(db: SolfaDb = createDb()) {
     this.db = db
   }
 
-  async progress(): Promise<Progress> {
-    const stored = await this.db.settings.get('progress')
-    return (stored?.value as Progress | undefined) ?? { levelIndex: 0, highestIndex: 0 }
+  async trackProgress(): Promise<TrackProgress> {
+    const stored = await this.db.settings.get('tracks')
+    if (stored) return stored.value as TrackProgress
+    // Progress saved before there were tracks belongs to the notes ladder.
+    const legacy = (await this.db.settings.get('progress'))?.value as Progress | undefined
+    if (!legacy) return {}
+    const map = (i: number) => LEGACY_LEVEL_INDEX[i] ?? 0
+    return { notes: { levelIndex: map(legacy.levelIndex), highestIndex: map(legacy.highestIndex) } }
   }
 
-  async saveProgress(progress: Progress): Promise<void> {
-    await this.db.settings.put({ key: 'progress', value: progress })
+  async saveTrackProgress(track: string, progress: Progress): Promise<void> {
+    await this.db.transaction('rw', this.db.settings, async () => {
+      const all = await this.trackProgress()
+      await this.db.settings.put({ key: 'tracks', value: { ...all, [track]: progress } })
+    })
+  }
+
+  async addRhythmAttempt(attempt: NewRhythmAttempt): Promise<void> {
+    await this.db.rhythm.add({ ...attempt })
+  }
+
+  rhythmAttempts(): Promise<RhythmAttempt[]> {
+    return this.db.rhythm.orderBy('at').toArray()
   }
 
   addAttempt(attempt: NewAttempt): Promise<number> {

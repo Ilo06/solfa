@@ -167,7 +167,7 @@ export function createSession({
     review.map((s) => 0.2 + urgency(s, now)),
   ).map((id) => plan(id, 'weak', weakReason(strengths.get(id)!, baseline, now, config)))
 
-  const introduced = spread(fresh, counts.new).map((id) => plan(id, 'new', 'new note at your level'))
+  const introduced = spread(fresh, counts.new).map((id) => plan(id, 'new', 'new at your level'))
 
   const body = shuffle([...weak, ...introduced], random)
   // One single harder note, repeated, in the last third of the session.
@@ -235,13 +235,16 @@ export function recordAnswer(state: SessionState, attempt: NewAttempt): SessionS
   /** Exercises to force into the upcoming queue, by distance from now. */
   const inserts: { after: number; exercise: PlannedExercise }[] = []
 
-  const error = classifyError(attempt)
+  const isNote = attempt.itemId.startsWith('note:')
+  const error = attempt.correct ? null : isNote ? classifyError(attempt) : 'other'
   if (error) {
     inserts.push({
       after: c.repeatAfter,
       exercise: { itemId: attempt.itemId, part: 'repeat', reason: 'you missed it a moment ago' },
     })
-    const contrast = contrastItems(parseItemId(attempt.itemId), error).find((i) => state.unlocked.includes(i.id))
+    const contrast = isNote
+      ? contrastItems(parseItemId(attempt.itemId), error).find((i) => state.unlocked.includes(i.id))
+      : undefined
     if (contrast) {
       inserts.push({
         after: 1,

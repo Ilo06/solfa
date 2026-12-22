@@ -1,0 +1,2636 @@
+diff --git a/README.md b/README.md
+index b492546..362f5b3 100644
+--- a/README.md
++++ b/README.md
+@@ -25,13 +25,21 @@ MIDI only works on `localhost` or over HTTPS.
+ 
+ | Screen | Path | What it does |
+ |---|---|---|
+-| Practice | `/` | One random note at a time (treble, bass or both). Wait for the right key, then the next note. |
++| Practice | `/` | Guided sessions on five tracks (notes, intervals, accidentals and keys, hands, rhythm), and a free note drill. |
+ | Statistics | `/stats` | Reading time on the staff, weekly curve, slowest and mastered notes, last session. |
+ | Notation | `/notation` | Demo of the staff rendering and highlighting. |
+ | Keyboard | `/debug` | Choose a MIDI input, see the notes you play, check latency. |
+ 
+-Practice currently uses natural notes only: C4 to A5 in treble, E2 to C4 in bass.
+-You must play the exact octave. Statistics has a **Show sample data** button to preview it before you have any history.
++Each track has its own levels and unlock conditions. A session lasts 15 minutes at most.
++
++- **Notes:** anchors, five-finger positions, full staff, ledger lines.
++- **Intervals:** steps, skips (thirds), fifths. Only the second note is timed.
++- **Accidentals and keys:** sharps, flats, the whole-measure rule, then key signatures in circle-of-fifths order.
++- **Hands:** short phrases, each hand then both, with optional fingering hints and a next-measure preview.
++- **Rhythm:** 4/4, 3/4 and 6/8 against a metronome, tapped on one key, then with pitches. If every pattern reads as
++  rushing or dragging, adjust the timing offset: audio latency differs between setups.
++
++You must play the exact octave.
+ 
+ ## How answers are measured
+ 
+@@ -76,6 +84,6 @@ The design and roadmap are described in [`Solfa-Architecture.md`](Solfa-Architec
+ - [x] MIDI input
+ - [x] Notation rendering
+ - [x] Storage and statistics
+-- [ ] Adaptive engine (spaced repetition)
+-- [ ] Curriculum: accidentals, rhythm, two hands
++- [x] Adaptive engine (spaced repetition)
++- [x] Curriculum: accidentals, rhythm, two hands
+ - [ ] Chords, arpeggios, MusicXML import, data export/import
+diff --git a/src/engine/README.md b/src/engine/README.md
+index e2fd13c..eaba4a6 100644
+--- a/src/engine/README.md
++++ b/src/engine/README.md
+@@ -23,11 +23,15 @@ All numbers are in `config.ts`. Strength and schedules are recomputed from the a
+ - A session never exceeds its length, even with many mistakes.
+ - Fatigue compares early and late answers on known notes only.
+ 
++## Curriculum
++- `curriculum.ts` (notes ladder) and `tracks.ts` (all reading tracks): levels as lists of item ids.
++- `drills.ts`: item id -> what is drawn and what must be pressed. `validators.ts`: checks the presses.
++- `rhythm.ts`: patterns, timing evaluation and unlock rules. Rhythm attempts have their own table.
++
+ ## Not covered yet
+-Chords, arpeggios and rhythm (including timing error), accidental levels (stage 5), and a specific
+-response to "fast but wrong".
++Chords and arpeggios (stage 6), and a specific response to "fast but wrong".
+ 
+ `simulator.ts` (import it directly) plays a crude fake learner. It checks that the rules react as
+ intended, not how fast a person learns.
+ 
+-The Practice screen uses these through `state/practice.ts` (sessions) and `state/level.ts` (level and unlocking).
++The Practice screen uses these through `state/practice.ts` (sessions) and `state/progress.ts` (level and unlocking).
+diff --git a/src/engine/config.ts b/src/engine/config.ts
+index 8ac91ba..48cd00a 100644
+--- a/src/engine/config.ts
++++ b/src/engine/config.ts
+@@ -40,6 +40,8 @@ export interface EngineConfig {
+   session: {
+     /** Exercises in a session: roughly 10 to 15 minutes. */
+     length: number
++    /** The session also ends after this long, however many exercises are left. */
++    maxDurationMs: number
+     mix: { warmup: number; weak: number; new: number; stretch: number }
+     maxNewItems: number
+     /** A wrong item comes back this many exercises later. */
+@@ -92,6 +94,7 @@ export const DEFAULT_ENGINE_CONFIG: Readonly<EngineConfig> = {
+   },
+   session: {
+     length: 100,
++    maxDurationMs: 15 * 60_000,
+     mix: { warmup: 0.15, weak: 0.5, new: 0.25, stretch: 0.1 },
+     maxNewItems: 3,
+     repeatAfter: 3,
+diff --git a/src/engine/curriculum.ts b/src/engine/curriculum.ts
+index f11bdfd..f26eb26 100644
+--- a/src/engine/curriculum.ts
++++ b/src/engine/curriculum.ts
+@@ -21,22 +21,22 @@ function level(id: string, title: string, notes: [Clef, string][]): Level {
+   return { id, title, itemIds: notes.map(([clef, pitch]) => noteItem(clef, pitch).id) }
+ }
+ 
++/** (a) five-finger positions, anchors first, then (b) the full staff and ledger lines. */
+ export const DEFAULT_LEVELS: readonly Level[] = [
+-  level('anchors', 'Anchor notes', [['treble', 'C4'], ['treble', 'G4'], ['bass', 'F3']]),
+-  level('neighbors', 'Around the anchors', [
+-    ['treble', 'D4'], ['treble', 'F4'], ['treble', 'A4'], ['bass', 'E3'], ['bass', 'G3'], ['bass', 'C4'],
+-  ]),
+-  level('staff-treble', 'Rest of the treble staff', [
+-    ['treble', 'E4'], ['treble', 'B4'], ['treble', 'C5'], ['treble', 'D5'], ['treble', 'E5'], ['treble', 'F5'],
+-  ]),
+-  level('staff-bass', 'Rest of the bass staff', [
+-    ['bass', 'D3'], ['bass', 'C3'], ['bass', 'A3'], ['bass', 'B2'], ['bass', 'A2'], ['bass', 'G2'],
+-  ]),
+-  level('ledger', 'Ledger lines and edges', [
+-    ['treble', 'G5'], ['treble', 'A5'], ['bass', 'B3'], ['bass', 'F2'], ['bass', 'E2'],
++  level('anchors', 'Anchors: middle C, treble G, bass F', [['treble', 'C4'], ['treble', 'G4'], ['bass', 'F3']]),
++  level('right-position', 'Right hand, five notes from middle C', [['treble', 'D4'], ['treble', 'E4'], ['treble', 'F4']]),
++  level('left-position', 'Left hand, five notes from C3', [['bass', 'C3'], ['bass', 'D3'], ['bass', 'E3'], ['bass', 'G3']]),
++  level('neighbors', 'Around the positions', [
++    ['treble', 'A4'], ['treble', 'B4'], ['bass', 'A3'], ['bass', 'B3'], ['bass', 'C4'],
+   ]),
++  level('staff-treble', 'Rest of the treble staff', [['treble', 'C5'], ['treble', 'D5'], ['treble', 'E5'], ['treble', 'F5']]),
++  level('staff-bass', 'Rest of the bass staff', [['bass', 'B2'], ['bass', 'A2'], ['bass', 'G2']]),
++  level('ledger', 'Ledger lines and edges', [['treble', 'G5'], ['treble', 'A5'], ['bass', 'F2'], ['bass', 'E2']]),
+ ]
+ 
++/** Level index in the five-level ladder of stage 4, mapped to this one (stored progress). */
++export const LEGACY_LEVEL_INDEX: readonly number[] = [0, 1, 3, 5, 6]
++
+ export interface UnlockCondition {
+   name: 'mastery' | 'accuracy' | 'speed'
+   current: number | null
+diff --git a/src/engine/drills.ts b/src/engine/drills.ts
+new file mode 100644
+index 0000000..30e972c
+--- /dev/null
++++ b/src/engine/drills.ts
+@@ -0,0 +1,220 @@
++/**
++ * Turns an item id into something to read and play. An item is what gets a strength and a schedule;
++ * a drill is one concrete occurrence of it (random for intervals, traps and phrases).
++ *
++ * Expected pitches come from `flattenExercise`, so key signatures and the "lasts the whole measure"
++ * rule are resolved by the same code that draws them.
++ */
++
++import { flattenExercise, note } from '../notation/exercise.ts'
++import { diatonicIndex, keySignatureAlterations } from '../notation/pitch.ts'
++import type {
++  Clef,
++  Exercise,
++  ExerciseClef,
++  ExerciseEvent,
++  KeySignature,
++  Measure,
++  NoteHand,
++} from '../notation/types.ts'
++import type { Accidental } from '../storage/types.ts'
++import { parseItemId, pitchAt, shiftPitch } from './items.ts'
++
++export interface StepTone {
++  midi: number
++  /** Index of the event in `flattenExercise(drill.exercise)`. */
++  eventIndex: number
++  pitch: string
++  clef: Clef
++  hand: NoteHand
++  accidental: Accidental
++}
++
++/** What must be pressed at one moment: one note, or several together. */
++export interface Step {
++  measure: number
++  tones: StepTone[]
++}
++
++export interface Drill {
++  itemId: string
++  prompt: string
++  exercise: Exercise
++  steps: Step[]
++  /** The step whose time and first-try accuracy are recorded for the item. */
++  measured: number | 'all'
++}
++
++export const INTERVAL_SIZES = { step: 1, third: 2, fifth: 4 } as const
++export type IntervalName = keyof typeof INTERVAL_SIZES
++
++export const TRAPS = ['carry', 'barline', 'cancel', 'octave'] as const
++export type Trap = (typeof TRAPS)[number]
++
++const FOUR_FOUR = { beats: 4, beatValue: 4 } as const
++
++/** Five-finger positions: right hand thumb on C4, left hand little finger on C3. */
++export const POSITION: Record<NoteHand, readonly string[]> = {
++  right: ['C4', 'D4', 'E4', 'F4', 'G4'],
++  left: ['C3', 'D3', 'E3', 'F3', 'G3'],
++}
++
++export function fingerFor(hand: NoteHand, pitch: string): number | undefined {
++  const i = POSITION[hand].indexOf(pitch)
++  if (i < 0) return undefined
++  return hand === 'right' ? i + 1 : 5 - i
++}
++
++const pick = <T>(list: readonly T[], random: () => number): T => list[Math.floor(random() * list.length)]
++const SIGN: Record<Accidental, string> = { sharp: '#', flat: 'b', natural: '' }
++const spell = (pitch: string, accidental: Accidental) => `${pitch[0]}${SIGN[accidental]}${pitch.slice(1)}`
++
++function build(
++  itemId: string,
++  prompt: string,
++  clef: ExerciseClef,
++  measures: Measure[],
++  measured: 'first' | 'last' | 'all',
++  keySignature: KeySignature = 'C',
++): Drill {
++  const exercise: Exercise = { id: itemId, clef, keySignature, timeSignature: FOUR_FOUR, measures }
++  const groups = new Map<string, Step>()
++  for (const event of flattenExercise(exercise)) {
++    const key = `${event.measure}:${event.startTicks}`
++    const step = groups.get(key) ?? { measure: event.measure, tones: [] }
++    for (const tone of event.tones) {
++      step.tones.push({
++        midi: tone.midi,
++        eventIndex: event.index,
++        pitch: tone.pitch,
++        clef: event.clef,
++        hand: event.hand,
++        accidental: tone.accidental === 'sharp' || tone.accidental === 'flat' ? tone.accidental : 'natural',
++      })
++    }
++    groups.set(key, step)
++  }
++  const steps = [...groups.values()]
++  return { itemId, prompt, exercise, steps, measured: measured === 'all' ? 'all' : measured === 'first' ? 0 : steps.length - 1 }
++}
++
++export interface DrillOptions {
++  random?: () => number
++  fingering?: boolean
++}
++
++export function buildDrill(itemId: string, { random = Math.random, fingering = false }: DrillOptions = {}): Drill {
++  const [kind, a, b, c] = itemId.split(':')
++
++  if (kind === 'note') {
++    const item = parseItemId(itemId)
++    const finger = fingering ? fingerFor(item.hand, item.pitch) : undefined
++    return build(itemId, 'Play this note.', item.clef, [{ events: [note(spell(item.pitch, item.accidental), 'w', { finger })] }], 'first')
++  }
++
++  if (kind === 'interval') {
++    // interval:<clef>:<name>. The first note is the reference; reading the distance is what is timed.
++    const clef = a as Clef
++    const size = INTERVAL_SIZES[b as IntervalName]
++    const [low, high] = clef === 'treble' ? ['C4', 'A5'] : ['E2', 'C4']
++    const up = random() < 0.5
++    const span = diatonicIndex(high) - diatonicIndex(low) - size
++    const bottom = diatonicIndex(low) + Math.floor(random() * (span + 1))
++    const [from, to] = up ? [bottom, bottom + size] : [bottom + size, bottom]
++    const events = [note(pitchAt(from), 'h'), note(pitchAt(to), 'h')]
++    return build(itemId, 'Play both. Read the second as a distance from the first.', clef, [{ events }], 'last')
++  }
++
++  if (kind === 'key') {
++    // key:<signature>:<clef>:<pitch>
++    const clef = b as Clef
++    return build(itemId, `Key of ${a}. Mind the key signature.`, clef, [{ events: [note(c, 'w')] }], 'first', a as KeySignature)
++  }
++
++  if (kind === 'trap') return trapDrill(itemId, a as Trap, b as Clef, random)
++
++  if (kind === 'hands') return handsDrill(itemId, a as 'right' | 'left' | 'both', b, random, fingering)
++
++  throw new Error(`Unknown item id "${itemId}"`)
++}
++
++/** Each trap ends on the note that the rule decides. */
++function trapDrill(itemId: string, trap: Trap, clef: Clef, random: () => number): Drill {
++  const flat = random() < 0.5
++  const letter = pick(flat ? ['B', 'E', 'A'] : ['F', 'C', 'G'], random)
++  const octave = clef === 'treble' ? 4 : 3
++  const pitch = `${letter}${octave}`
++  const altered = note(`${letter}${flat ? 'b' : '#'}${octave}`, 'h')
++  const other = shiftPitch(pitch, pitch === 'C4' || pitch === 'C3' ? 1 : -1)
++  const measures: Measure[] =
++    trap === 'carry'
++      ? [{ events: [{ ...altered, duration: 'q' }, note(other, 'q'), note(pitch, 'h')] }]
++      : trap === 'barline'
++        ? [{ events: [altered, note(other, 'h')] }, { events: [note(pitch, 'w')] }]
++        : trap === 'cancel'
++          ? [{ events: [altered, note(`${letter}♮${octave}`, 'h')] }]
++          : [{ events: [altered, note(`${letter}${octave + 1}`, 'h')] }]
++  return build(itemId, 'Play every note. An accidental lasts until the bar line.', clef, measures, 'last')
++}
++
++export const PHRASE_MEASURES = 4
++
++/** A walk inside the five-finger position: steps only, or steps and skips. */
++function walk(hand: NoteHand, count: number, jump: number, random: () => number): string[] {
++  const position = POSITION[hand]
++  let i = hand === 'right' ? 0 : 4
++  return Array.from({ length: count }, () => {
++    const current = position[i]
++    const moves = [-jump, -1, 1, jump].filter((m) => i + m >= 0 && i + m < position.length)
++    i += pick(moves, random)
++    return current
++  })
++}
++
++function handsDrill(itemId: string, hand: 'right' | 'left' | 'both', variant: string, random: () => number, fingering: boolean): Drill {
++  const tone = (h: NoteHand, pitch: string, duration: 'w' | 'h' | 'q'): ExerciseEvent =>
++    note(pitch, duration, { hand: h, finger: fingering ? fingerFor(h, pitch) : undefined })
++  const measures: Measure[] = []
++
++  if (hand !== 'both') {
++    const pitches = walk(hand, 4 * PHRASE_MEASURES, variant === 'skips' ? 2 : 1, random)
++    for (let m = 0; m < PHRASE_MEASURES; m++) {
++      measures.push({ events: pitches.slice(4 * m, 4 * m + 4).map((p) => tone(hand, p, 'q')) })
++    }
++    const clef = hand === 'right' ? 'treble' : 'bass'
++    return build(itemId, `${hand === 'right' ? 'Right' : 'Left'} hand alone.`, clef, measures, 'all')
++  }
++
++  if (variant === 'held') {
++    // One hand holds a whole note while the other moves; the moving hand alternates.
++    for (let m = 0; m < PHRASE_MEASURES; m++) {
++      const moving: NoteHand = m % 2 === 0 ? 'right' : 'left'
++      const holding: NoteHand = moving === 'right' ? 'left' : 'right'
++      measures.push({
++        events: [
++          tone(holding, pick([POSITION[holding][0], POSITION[holding][4]], random), 'w'),
++          ...walk(moving, 4, 1, random).map((p) => tone(moving, p, 'q')),
++        ],
++      })
++    }
++  } else {
++    const right = walk('right', 2 * PHRASE_MEASURES, 1, random)
++    const left = walk('left', 2 * PHRASE_MEASURES, 1, random)
++    for (let m = 0; m < PHRASE_MEASURES; m++) {
++      measures.push({
++        events: [0, 1].flatMap((k) => [tone('right', right[2 * m + k], 'h'), tone('left', left[2 * m + k], 'h')]),
++      })
++    }
++  }
++  return build(itemId, 'Both hands. Notes that line up are pressed together.', 'grand', measures, 'all')
++}
++
++/** A slice of measures of a drill, for showing one or two at a time. */
++export function sliceExercise(exercise: Exercise, from: number, count: number): Exercise {
++  return { ...exercise, measures: exercise.measures.slice(from, from + count) }
++}
++
++/** Letters a key signature changes, in signature order. */
++export function alteredLetters(key: KeySignature): string[] {
++  return Object.keys(keySignatureAlterations(key))
++}
+diff --git a/src/engine/index.ts b/src/engine/index.ts
+index 1612ab6..0c19c49 100644
+--- a/src/engine/index.ts
++++ b/src/engine/index.ts
+@@ -6,3 +6,7 @@ export * from './diagnosis.ts'
+ export * from './curriculum.ts'
+ export * from './session.ts'
+ export * from './practice.ts'
++export * from './drills.ts'
++export * from './validators.ts'
++export * from './tracks.ts'
++export * from './rhythm.ts'
+diff --git a/src/engine/practice.ts b/src/engine/practice.ts
+index 6fd5c7a..55e044e 100644
+--- a/src/engine/practice.ts
++++ b/src/engine/practice.ts
+@@ -1,11 +1,11 @@
+ /**
+- * The smallest practice loop: one random natural note, wait for the right key.
+- * Pure TypeScript. Guided sessions choose notes with `session.ts`; `pickNote` serves the free drill.
++ * The free drill: one random natural note.
++ * Pure TypeScript. Guided sessions choose items with `session.ts`; `pickNote` serves the free drill.
+  */
+ 
+ import { diatonicIndex, naturalMidi } from '../notation/pitch.ts'
+ import type { Clef } from '../notation/types.ts'
+-import { itemIdFor, type Accidental, type NewAttempt } from '../storage/types.ts'
++import type { Accidental } from '../storage/types.ts'
+ 
+ export type ClefChoice = Clef | 'both'
+ 
+@@ -37,51 +37,3 @@ export function pickNote(choice: ClefChoice, previous: TargetNote | null, random
+   const pool = notePool(choice).filter((n) => n.clef !== previous?.clef || n.pitch !== previous.pitch)
+   return pool[Math.floor(random() * pool.length)]
+ }
+-
+-/** One note on screen and what has been pressed for it so far. */
+-export interface Trial {
+-  target: TargetNote
+-  /** Epoch ms at which the note was painted. */
+-  shownAt: number
+-  firstPressAt: number | null
+-  playedNotes: number[]
+-}
+-
+-export function startTrial(target: TargetNote, shownAt: number): Trial {
+-  return { target, shownAt, firstPressAt: null, playedNotes: [] }
+-}
+-
+-/** Register a key press. Presses older than the note on screen are ignored. */
+-export function press(trial: Trial, midi: number, time: number): { trial: Trial; result: 'ignored' | 'wrong' | 'right' } {
+-  if (time < trial.shownAt) return { trial, result: 'ignored' }
+-  const next: Trial = {
+-    ...trial,
+-    firstPressAt: trial.firstPressAt ?? time,
+-    playedNotes: [...trial.playedNotes, midi],
+-  }
+-  return { trial: next, result: midi === trial.target.midi ? 'right' : 'wrong' }
+-}
+-
+-/** The record to store once the right note has been found. */
+-export function toAttempt(trial: Trial, sessionId: string, exerciseId: string): NewAttempt {
+-  const { target, playedNotes, firstPressAt, shownAt } = trial
+-  const accidental = target.accidental ?? 'natural'
+-  if (firstPressAt === null || playedNotes.at(-1) !== target.midi) {
+-    throw new Error('The trial is not finished')
+-  }
+-  return {
+-    sessionId,
+-    exerciseId,
+-    itemId: itemIdFor(target.clef, target.pitch, accidental),
+-    pitch: target.pitch,
+-    accidental,
+-    targetMidi: target.midi,
+-    clef: target.clef,
+-    hand: target.clef === 'treble' ? 'right' : 'left',
+-    shownAt,
+-    firstPressAt,
+-    playedNotes,
+-    correct: playedNotes[0] === target.midi,
+-    tries: playedNotes.length,
+-  }
+-}
+diff --git a/src/engine/rhythm.ts b/src/engine/rhythm.ts
+new file mode 100644
+index 0000000..3ab8b5d
+--- /dev/null
++++ b/src/engine/rhythm.ts
+@@ -0,0 +1,237 @@
++/**
++ * The rhythm track: patterns as data, where their onsets fall, and how a performance compares.
++ * Pure TypeScript; the clock and the metronome sound live outside.
++ */
++
++import { durationTicks } from '../notation/pitch.ts'
++import { note, rest } from '../notation/exercise.ts'
++import type { Exercise, ExerciseEvent, NoteDuration, TimeSignature } from '../notation/types.ts'
++import type { NewRhythmAttempt, RhythmAttempt } from '../storage/types.ts'
++
++export interface RhythmConfig {
++  /** An onset is "in time" within this distance of the beat. */
++  toleranceMs: number
++  /** A mean error beyond this is called rushing or dragging. */
++  tendencyMs: number
++  sessionLength: number
++  unlockAttempts: number
++  unlockCleanShare: number
++  unlockMeanAbsMs: number
++}
++
++export const DEFAULT_RHYTHM_CONFIG: Readonly<RhythmConfig> = {
++  toleranceMs: 120,
++  tendencyMs: 30,
++  sessionLength: 50,
++  unlockAttempts: 16,
++  unlockCleanShare: 0.8,
++  unlockMeanAbsMs: 80,
++}
++
++export interface RhythmPattern {
++  id: string
++  time: TimeSignature
++  /** Two measures. "q" = note, "qr" = rest, "d" after the value = dotted. */
++  measures: readonly [string, string]
++}
++
++export interface RhythmLevel {
++  id: string
++  title: string
++  /** false: every note is the same key. true: pitches from the right-hand position. */
++  pitched: boolean
++  patterns: readonly RhythmPattern[]
++}
++
++const C44 = { beats: 4, beatValue: 4 } as const
++const C34 = { beats: 3, beatValue: 4 } as const
++const C68 = { beats: 6, beatValue: 8 } as const
++
++function patterns(prefix: string, time: TimeSignature, list: [string, string][]): RhythmPattern[] {
++  return list.map((measures, i) => ({ id: `${prefix}-${i + 1}`, time, measures }))
++}
++
++const QUARTERS = patterns('quarters', C44, [['q q q q', 'q q q q'], ['q q h', 'q q h'], ['h q q', 'w']])
++const RESTS = patterns('rests', C44, [['q qr q qr', 'q q q qr'], ['qr q q q', 'h hr'], ['q q qr q', 'qr q h']])
++const EIGHTHS = patterns('eighths', C44, [['8 8 q q q', 'q q h'], ['q 8 8 q 8 8', 'h q q'], ['8 8 8 8 q qr', 'q 8 8 h']])
++const THREE_FOUR = patterns('three', C34, [['q q q', 'h q'], ['h q', 'hd'], ['8 8 q q', 'q qr q']])
++const SIX_EIGHT = patterns('six', C68, [['8 8 8 8 8 8', 'qd qd'], ['q 8 q 8', 'qd qd'], ['qd 8 8 8', 'q 8 qd']])
++
++export const RHYTHM_LEVELS: readonly RhythmLevel[] = [
++  { id: 'quarters', title: 'Quarters and halves in 4/4', pitched: false, patterns: QUARTERS },
++  { id: 'rests', title: 'Rests', pitched: false, patterns: RESTS },
++  { id: 'eighths', title: 'Eighths', pitched: false, patterns: EIGHTHS },
++  { id: 'three-four', title: '3/4', pitched: false, patterns: THREE_FOUR },
++  { id: 'six-eight', title: '6/8', pitched: false, patterns: SIX_EIGHT },
++  { id: 'pitched-44', title: '4/4 with pitches', pitched: true, patterns: [...QUARTERS, ...RESTS, ...EIGHTHS] },
++  { id: 'pitched-all', title: '3/4 and 6/8 with pitches', pitched: true, patterns: [...THREE_FOUR, ...SIX_EIGHT] },
++]
++
++/** Compound time counts dotted quarters: 6/8 has two beats. */
++export function beatsIn(time: TimeSignature): { count: number; ticks: number } {
++  return time.beatValue === 8 && time.beats % 3 === 0 ? { count: time.beats / 3, ticks: 24 } : { count: time.beats, ticks: 64 / time.beatValue }
++}
++
++function parseToken(token: string): { duration: NoteDuration; dots: 0 | 1; isRest: boolean } {
++  const m = /^(w|h|q|8|16)(d?)(r?)$/.exec(token)
++  if (!m) throw new Error(`Unknown rhythm token "${token}"`)
++  return { duration: m[1] as NoteDuration, dots: m[2] ? 1 : 0, isRest: m[3] === 'r' }
++}
++
++export function rhythmExercise(pattern: RhythmPattern, pitched: boolean, random: () => number = Math.random): Exercise {
++  const scale = ['C4', 'D4', 'E4', 'F4', 'G4']
++  let position = pitched ? 0 : 4
++  const measures = pattern.measures.map((text) => ({
++    events: text.split(' ').map((token): ExerciseEvent => {
++      const { duration, dots, isRest } = parseToken(token)
++      if (isRest) return rest(duration, { dots })
++      const pitch = scale[position]
++      if (pitched) {
++        const moves = [-1, 0, 1].filter((m) => position + m >= 0 && position + m < scale.length)
++        position += moves[Math.floor(random() * moves.length)]
++      }
++      return note(pitch, duration, { dots })
++    }),
++  }))
++  return { id: pattern.id, clef: 'treble', keySignature: 'C', timeSignature: pattern.time, measures }
++}
++
++/** Times of each note, in ms from the first downbeat, at `tempo` beats per minute. */
++export function onsetTimes(pattern: RhythmPattern, tempo: number): number[] {
++  const msPerTick = 60_000 / tempo / beatsIn(pattern.time).ticks
++  const measureLength = (pattern.time.beats * 64) / pattern.time.beatValue
++  return pattern.measures.flatMap((text, m) => {
++    let cursor = m * measureLength
++    return text.split(' ').flatMap((token) => {
++      const { duration, dots, isRest } = parseToken(token)
++      const at = cursor * msPerTick
++      cursor += durationTicks(duration, dots)
++      return isRest ? [] : [at]
++    })
++  })
++}
++
++export interface RhythmPress {
++  at: number
++  midi: number
++}
++
++export interface RhythmResult {
++  /** Signed error per onset (negative = early), null when nothing was played for it. */
++  errors: (number | null)[]
++  pitchOk: boolean[]
++  extra: number
++  missed: number
++  wrongPitch: number
++  meanErrorMs: number | null
++  meanAbsErrorMs: number | null
++  tendency: 'rushing' | 'dragging' | 'steady' | null
++  clean: boolean
++}
++
++/**
++ * Pairs each onset with the closest unused press, closest pairs first. A press further than half the
++ * gap to the neighbouring onset (at most 300 ms) belongs to no onset and counts as extra.
++ * `onsets` and `presses` share one clock. `pitches` is given for pitched patterns only.
++ */
++export function evaluateRhythm(
++  onsets: readonly number[],
++  presses: readonly RhythmPress[],
++  pitches: readonly number[] | null = null,
++  config: RhythmConfig = DEFAULT_RHYTHM_CONFIG,
++): RhythmResult {
++  const reach = onsets.map((t, i) =>
++    Math.min(300, (i > 0 ? (t - onsets[i - 1]) / 2 : 300), (i < onsets.length - 1 ? (onsets[i + 1] - t) / 2 : 300)),
++  )
++  const pairs = onsets
++    .flatMap((t, onset) => presses.map((p, press) => ({ onset, press, error: p.at - t })))
++    .filter((c) => Math.abs(c.error) <= reach[c.onset])
++    .sort((a, b) => Math.abs(a.error) - Math.abs(b.error))
++
++  const errors: (number | null)[] = onsets.map(() => null)
++  const pitchOk = onsets.map(() => false)
++  const used = new Set<number>()
++  for (const { onset, press, error } of pairs) {
++    if (errors[onset] !== null || used.has(press)) continue
++    used.add(press)
++    errors[onset] = error
++    pitchOk[onset] = pitches === null || presses[press].midi === pitches[onset]
++  }
++
++  const matched = errors.filter((e): e is number => e !== null)
++  const mean = (list: number[]) => (list.length === 0 ? null : list.reduce((a, b) => a + b, 0) / list.length)
++  const meanErrorMs = mean(matched)
++  const missed = errors.length - matched.length
++  const wrongPitch = errors.filter((e, i) => e !== null && !pitchOk[i]).length
++  const extra = presses.length - used.size
++  return {
++    errors,
++    pitchOk,
++    extra,
++    missed,
++    wrongPitch,
++    meanErrorMs,
++    meanAbsErrorMs: mean(matched.map(Math.abs)),
++    tendency:
++      meanErrorMs === null ? null : meanErrorMs < -config.tendencyMs ? 'rushing' : meanErrorMs > config.tendencyMs ? 'dragging' : 'steady',
++    clean: missed === 0 && extra === 0 && wrongPitch === 0 && matched.every((e) => Math.abs(e) <= config.toleranceMs),
++  }
++}
++
++export function toRhythmAttempt(result: RhythmResult, meta: { sessionId: string; patternId: string; at: number; tempo: number }): NewRhythmAttempt {
++  const { clean, missed, extra, wrongPitch, meanErrorMs, meanAbsErrorMs } = result
++  return { ...meta, clean, missed, extra, wrongPitch, meanErrorMs, meanAbsErrorMs }
++}
++
++/** Pitched and unpitched plays of the same pattern are recorded apart. */
++export function patternKey(level: RhythmLevel, pattern: RhythmPattern): string {
++  return `rhythm:${level.pitched ? 'pitched' : 'tap'}:${pattern.id}`
++}
++
++/** A random pattern of the level, the ones you miss or have not played coming up more often. */
++export function pickPattern(
++  level: RhythmLevel,
++  history: readonly RhythmAttempt[],
++  previousId: string | null,
++  random: () => number = Math.random,
++): RhythmPattern {
++  const choices = level.patterns.filter((p) => p.id !== previousId || level.patterns.length === 1)
++  const weights = choices.map((p) => {
++    const recent = history.filter((a) => a.patternId === patternKey(level, p)).slice(-5)
++    return recent.length === 0 ? 2 : 0.3 + (2 * recent.filter((a) => !a.clean).length) / recent.length
++  })
++  let r = random() * weights.reduce((a, b) => a + b, 0)
++  return choices.find((_, i) => (r -= weights[i]) < 0) ?? choices[choices.length - 1]
++}
++
++export interface RhythmStatus {
++  ready: boolean
++  conditions: { name: string; met: boolean; explanation: string }[]
++}
++
++export function rhythmStatus(level: RhythmLevel, history: readonly RhythmAttempt[], config: RhythmConfig = DEFAULT_RHYTHM_CONFIG): RhythmStatus {
++  const ids = new Set(level.patterns.map((p) => patternKey(level, p)))
++  const mine = history.filter((a) => ids.has(a.patternId))
++  const recent = mine.slice(-config.unlockAttempts)
++  const enough = recent.length >= config.unlockAttempts
++  const share = recent.length === 0 ? 0 : recent.filter((a) => a.clean).length / recent.length
++  const timed = recent.flatMap((a) => (a.meanAbsErrorMs === null ? [] : [a.meanAbsErrorMs]))
++  const abs = timed.length === 0 ? null : timed.reduce((a, b) => a + b, 0) / timed.length
++  const covered = level.patterns.filter((p) => mine.some((a) => a.clean && a.patternId === patternKey(level, p))).length
++  const conditions = [
++    { name: 'patterns', met: covered === level.patterns.length, explanation: `Every pattern played cleanly once: ${covered} of ${level.patterns.length}` },
++    {
++      name: 'clean',
++      met: enough && share >= config.unlockCleanShare,
++      explanation: enough
++        ? `${Math.round(config.unlockCleanShare * 100)}% clean over the last ${config.unlockAttempts}, you are at ${Math.floor(share * 100)}%`
++        : `${config.unlockAttempts} patterns needed, you have ${recent.length}`,
++    },
++    {
++      name: 'timing',
++      met: abs !== null && abs <= config.unlockMeanAbsMs,
++      explanation: `Within ${config.unlockMeanAbsMs} ms of the beat on average${abs === null ? '' : `, you are at ${Math.round(abs)} ms`}`,
++    },
++  ]
++  return { ready: conditions.every((c) => c.met), conditions }
++}
+diff --git a/src/engine/session.ts b/src/engine/session.ts
+index 27aae73..d5ec8f9 100644
+--- a/src/engine/session.ts
++++ b/src/engine/session.ts
+@@ -167,7 +167,7 @@ export function createSession({
+     review.map((s) => 0.2 + urgency(s, now)),
+   ).map((id) => plan(id, 'weak', weakReason(strengths.get(id)!, baseline, now, config)))
+ 
+-  const introduced = spread(fresh, counts.new).map((id) => plan(id, 'new', 'new note at your level'))
++  const introduced = spread(fresh, counts.new).map((id) => plan(id, 'new', 'new at your level'))
+ 
+   const body = shuffle([...weak, ...introduced], random)
+   // One single harder note, repeated, in the last third of the session.
+@@ -235,13 +235,16 @@ export function recordAnswer(state: SessionState, attempt: NewAttempt): SessionS
+   /** Exercises to force into the upcoming queue, by distance from now. */
+   const inserts: { after: number; exercise: PlannedExercise }[] = []
+ 
+-  const error = classifyError(attempt)
++  const isNote = attempt.itemId.startsWith('note:')
++  const error = attempt.correct ? null : isNote ? classifyError(attempt) : 'other'
+   if (error) {
+     inserts.push({
+       after: c.repeatAfter,
+       exercise: { itemId: attempt.itemId, part: 'repeat', reason: 'you missed it a moment ago' },
+     })
+-    const contrast = contrastItems(parseItemId(attempt.itemId), error).find((i) => state.unlocked.includes(i.id))
++    const contrast = isNote
++      ? contrastItems(parseItemId(attempt.itemId), error).find((i) => state.unlocked.includes(i.id))
++      : undefined
+     if (contrast) {
+       inserts.push({
+         after: 1,
+diff --git a/src/engine/tracks.ts b/src/engine/tracks.ts
+new file mode 100644
+index 0000000..ca58897
+--- /dev/null
++++ b/src/engine/tracks.ts
+@@ -0,0 +1,85 @@
++/** The curriculum as data: independent tracks, each a ladder of levels. Rhythm levels live in rhythm.ts. */
++
++import type { Clef, KeySignature } from '../notation/types.ts'
++import type { Accidental } from '../storage/types.ts'
++import { DEFAULT_ENGINE_CONFIG, type EngineConfig } from './config.ts'
++import { DEFAULT_LEVELS, type Level } from './curriculum.ts'
++import { alteredLetters, TRAPS } from './drills.ts'
++import { noteItem } from './items.ts'
++
++export type TrackId = 'notes' | 'intervals' | 'accidentals' | 'hands'
++
++export interface Track {
++  id: TrackId
++  title: string
++  description: string
++  levels: readonly Level[]
++  config: EngineConfig
++}
++
++/** Longer exercises: fewer per session, and more time allowed for each. */
++function tuned(length: number, attempts: number, medianMs: number): EngineConfig {
++  return {
++    ...DEFAULT_ENGINE_CONFIG,
++    session: { ...DEFAULT_ENGINE_CONFIG.session, length, fatigue: { ...DEFAULT_ENGINE_CONFIG.session.fatigue, minAnswered: Math.round(length / 2) } },
++    unlock: { ...DEFAULT_ENGINE_CONFIG.unlock, attempts, medianMs },
++  }
++}
++
++const CLEFS: Clef[] = ['treble', 'bass']
++
++const INTERVAL_LEVELS: readonly Level[] = [
++  { id: 'steps', title: 'Steps', itemIds: CLEFS.map((c) => `interval:${c}:step`) },
++  { id: 'thirds', title: 'Skips (thirds)', itemIds: CLEFS.map((c) => `interval:${c}:third`) },
++  { id: 'fifths', title: 'Fifths', itemIds: CLEFS.map((c) => `interval:${c}:fifth`) },
++]
++
++function altered(id: string, title: string, accidental: Accidental, letters: string[]): Level {
++  return {
++    id,
++    title,
++    itemIds: letters.flatMap((l) => [noteItem('treble', `${l}4`, accidental).id, noteItem('bass', `${l}3`, accidental).id]),
++  }
++}
++
++/** Keys in circle-of-fifths order, alternating sharps and flats by number of signs. */
++export const KEY_ORDER: readonly KeySignature[] = ['G', 'F', 'D', 'Bb', 'A', 'Eb', 'E', 'Ab', 'B', 'Db', 'F#', 'Gb', 'C#', 'Cb']
++
++/** The newest sign of the key in both clefs, an older one, and one natural note to tell apart. */
++function keyLevel(key: KeySignature): Level {
++  const letters = alteredLetters(key)
++  const newest = letters.at(-1)!
++  const natural = ['C', 'D', 'E', 'F', 'G', 'A', 'B'].find((l) => !letters.includes(l))
++  const items = [`key:${key}:treble:${newest}4`, `key:${key}:bass:${newest}3`, `key:${key}:treble:${newest}5`]
++  if (letters.length > 1) items.push(`key:${key}:treble:${letters[0]}4`)
++  if (natural) items.push(`key:${key}:treble:${natural}4`)
++  return { id: `key-${key}`, title: `Key of ${key} major`, itemIds: items }
++}
++
++const ACCIDENTAL_LEVELS: readonly Level[] = [
++  altered('sharps', 'Sharps', 'sharp', ['F', 'C', 'G']),
++  altered('flats', 'Flats', 'flat', ['B', 'E', 'A']),
++  {
++    id: 'traps',
++    title: 'Naturals and the whole-measure rule',
++    itemIds: TRAPS.flatMap((t) => CLEFS.map((c) => `trap:${t}:${c}`)),
++  },
++  ...KEY_ORDER.map(keyLevel),
++]
++
++const HAND_LEVELS: readonly Level[] = [
++  { id: 'right', title: 'Right hand alone', itemIds: ['hands:right:steps', 'hands:right:skips'] },
++  { id: 'left', title: 'Left hand alone', itemIds: ['hands:left:steps', 'hands:left:skips'] },
++  { id: 'together', title: 'Both hands', itemIds: ['hands:both:held', 'hands:both:pairs'] },
++]
++
++export const TRACKS: readonly Track[] = [
++  { id: 'notes', title: 'Notes', description: 'Anchors, five-finger positions, full staff and ledger lines.', levels: DEFAULT_LEVELS, config: tuned(100, 50, 3000) },
++  { id: 'intervals', title: 'Intervals', description: 'Read the distance from one note to the next.', levels: INTERVAL_LEVELS, config: tuned(60, 30, 3000) },
++  { id: 'accidentals', title: 'Accidentals and keys', description: 'Sharps, flats, naturals, then key signatures.', levels: ACCIDENTAL_LEVELS, config: tuned(80, 40, 3500) },
++  { id: 'hands', title: 'Hands', description: 'Short phrases, one hand then both.', levels: HAND_LEVELS, config: tuned(30, 20, 2500) },
++]
++
++export function trackById(id: TrackId): Track {
++  return TRACKS.find((t) => t.id === id)!
++}
+diff --git a/src/engine/validators.ts b/src/engine/validators.ts
+new file mode 100644
+index 0000000..c1c1e34
+--- /dev/null
++++ b/src/engine/validators.ts
+@@ -0,0 +1,99 @@
++/** Checks key presses against a drill, one step at a time. Times are any single clock, in ms. */
++
++import type { NewAttempt } from '../storage/types.ts'
++import type { Drill, StepTone } from './drills.ts'
++
++/** Notes of one step must all arrive within this window to count as "together". */
++export const TOGETHER_WINDOW_MS = 250
++
++export interface Run {
++  drill: Drill
++  shownAt: number
++  /** Index of the step being waited for; equals `steps.length` when finished. */
++  step: number
++  /** Notes of the current step already down, with their press time. */
++  held: { midi: number; at: number }[]
++  /** Every press, in order. */
++  played: number[]
++  /** When each finished step was completed. */
++  doneAt: number[]
++  firstPressAt: (number | null)[]
++  missed: boolean[]
++}
++
++export type PressResult = 'ignored' | 'wrong' | 'partial' | 'step' | 'done'
++
++export function startRun(drill: Drill, shownAt: number): Run {
++  return {
++    drill,
++    shownAt,
++    step: 0,
++    held: [],
++    played: [],
++    doneAt: [],
++    firstPressAt: drill.steps.map(() => null),
++    missed: drill.steps.map(() => false),
++  }
++}
++
++export function pressRun(run: Run, midi: number, at: number): { run: Run; result: PressResult } {
++  const step = run.drill.steps[run.step]
++  if (!step || at < run.shownAt) return { run, result: 'ignored' }
++
++  const i = run.step
++  const firstPressAt = run.firstPressAt.map((t, k) => (k === i && t === null ? at : t))
++  const next: Run = { ...run, played: [...run.played, midi], firstPressAt }
++  const fail = () => ({ run: { ...next, held: [], missed: run.missed.map((m, k) => m || k === i) }, result: 'wrong' as const })
++
++  if (!step.tones.some((t) => t.midi === midi)) return fail()
++
++  const fresh = run.held.filter((h) => at - h.at <= TOGETHER_WINDOW_MS && h.midi !== midi)
++  // A note that arrived too long before its partners: not together.
++  const late = fresh.length < run.held.filter((h) => h.midi !== midi).length
++  const held = [...fresh, { midi, at }]
++  if (step.tones.some((t) => !held.some((h) => h.midi === t.midi))) {
++    const missed = late ? run.missed.map((m, k) => m || k === i) : run.missed
++    return { run: { ...next, held, missed }, result: 'partial' }
++  }
++  const finished: Run = {
++    ...next,
++    held: [],
++    step: i + 1,
++    doneAt: [...run.doneAt, at],
++    missed: late ? run.missed.map((m, k) => m || k === i) : run.missed,
++  }
++  return { run: finished, result: finished.step === run.drill.steps.length ? 'done' : 'step' }
++}
++
++/**
++ * The record of a finished run. A measured step is timed from the moment it became the one to play
++ * (the previous step completed). A whole phrase records its average time per step.
++ */
++export function runToAttempt(run: Run, sessionId: string, exerciseId: string): NewAttempt {
++  const { drill, shownAt, played, doneAt } = run
++  if (run.step < drill.steps.length) throw new Error('The drill is not finished')
++  const all = drill.measured === 'all'
++  const index = drill.measured === 'all' ? drill.steps.length - 1 : drill.measured
++  const tone: StepTone = drill.steps[index].tones[0]
++  const start = all || index === 0 ? shownAt : doneAt[index - 1]
++  const firstPressAt = all
++    ? shownAt + Math.round((doneAt[index] - shownAt) / drill.steps.length)
++    : run.firstPressAt[index]!
++  const correct = all ? !run.missed.some(Boolean) : !run.missed[index]
++  return {
++    sessionId,
++    exerciseId,
++    itemId: drill.itemId,
++    pitch: tone.pitch,
++    accidental: tone.accidental,
++    targetMidi: tone.midi,
++    clef: tone.clef,
++    hand: tone.hand,
++    shownAt: start,
++    firstPressAt,
++    // For a single note the wrong presses feed the error diagnosis.
++    playedNotes: drill.steps.length === 1 ? played : correct ? [tone.midi] : played,
++    correct,
++    tries: correct ? 1 : 2,
++  }
++}
+diff --git a/src/notation/exercise.ts b/src/notation/exercise.ts
+index ae3edbf..ecbf18c 100644
+--- a/src/notation/exercise.ts
++++ b/src/notation/exercise.ts
+@@ -35,6 +35,7 @@ import type {
+ // --- builders ----------------------------------------------------------------------------------
+ 
+ export interface EventExtras {
++  finger?: number
+   dots?: 0 | 1 | 2
+   hand?: NoteHand
+ }
+diff --git a/src/notation/renderer.ts b/src/notation/renderer.ts
+index a28f2c5..6b03de2 100644
+--- a/src/notation/renderer.ts
++++ b/src/notation/renderer.ts
+@@ -8,6 +8,8 @@
+ 
+ import {
+   Accidental,
++  Annotation,
++  AnnotationVerticalJustify,
+   Barline,
+   BarlineType,
+   Beam,
+@@ -154,6 +156,12 @@ export function renderExercise(exercise: Exercise, options: RenderOptions): Rend
+                 staveNote.addModifier(new Accidental(ACCIDENTAL_CODE[tone.accidental]), toneIndex)
+               }
+             })
++            if (event.kind === 'note' && event.finger !== undefined) {
++              const hint = new Annotation(String(event.finger))
++              const below = exercise.clef === 'grand' ? voiceInfo.hand === 'left' : clef === 'bass'
++              hint.setVerticalJustification(below ? AnnotationVerticalJustify.BOTTOM : AnnotationVerticalJustify.TOP)
++              staveNote.addModifier(hint, 0)
++            }
+             return staveNote
+           })
+ 
+@@ -231,7 +239,7 @@ export function renderExercise(exercise: Exercise, options: RenderOptions): Rend
+   const haloLayer = document.createElementNS(SVG_NS, 'g')
+   haloLayer.setAttribute('class', 'sf-halos')
+ 
+-  const lastMeasure = exercise.measures.length - 1
++  const lastMeasure = options.continues ? -1 : exercise.measures.length - 1
+ 
+   verticals.forEach(({ system, layout }) => {
+     let x = leftMargin
+diff --git a/src/notation/types.ts b/src/notation/types.ts
+index ffbaff8..d2b4630 100644
+--- a/src/notation/types.ts
++++ b/src/notation/types.ts
+@@ -57,6 +57,8 @@ interface EventBase {
+ 
+ export interface NoteEvent extends EventBase, Tone {
+   kind: 'note'
++  /** Fingering hint, 1 (thumb) to 5, drawn above the right hand and below the left. */
++  finger?: number
+ }
+ 
+ /** Several tones sounding together. Order in `notes` does not matter. */
+@@ -170,6 +172,8 @@ export interface RenderOptions {
+   width?: number
+   /** Zoom factor applied to the whole drawing. Default 1. */
+   scale?: number
++  /** More measures follow: close the last one with a plain bar line, not the final one. */
++  continues?: boolean
+   /** Leave out the time signature (single-note reading drills). */
+   hideTimeSignature?: boolean
+   /** Force a number of measures per line instead of filling the width. */
+diff --git a/src/state/level.ts b/src/state/level.ts
+deleted file mode 100644
+index 3cffcdd..0000000
+--- a/src/state/level.ts
++++ /dev/null
+@@ -1,56 +0,0 @@
+-import { useCallback, useEffect, useState } from 'react'
+-import { DEFAULT_LEVELS, unlockStatus, type UnlockStatus } from '../engine/curriculum.ts'
+-import type { Progress } from '../storage/index.ts'
+-import { attemptRepository } from './stats.ts'
+-
+-export interface LevelState {
+-  progress: Progress
+-  unlock: UnlockStatus
+-}
+-
+-/**
+- * The current level and how far it is from unlocking the next one.
+- * Reloads each time `idle` becomes true, after `whenSaved` settles.
+- */
+-export function useLevel(idle: boolean, whenSaved: () => Promise<unknown>) {
+-  const [state, setState] = useState<LevelState | null>(null)
+-  const [error, setError] = useState<string | null>(null)
+-
+-  const load = useCallback(async (): Promise<LevelState> => {
+-    await whenSaved()
+-    const [stored, attempts] = await Promise.all([attemptRepository.progress(), attemptRepository.attempts()])
+-    const last = DEFAULT_LEVELS.length - 1
+-    const progress = {
+-      levelIndex: Math.min(stored.levelIndex, last),
+-      highestIndex: Math.min(stored.highestIndex, last),
+-    }
+-    return { progress, unlock: unlockStatus(DEFAULT_LEVELS[progress.levelIndex], attempts, Date.now()) }
+-  }, [whenSaved])
+-
+-  useEffect(() => {
+-    if (!idle) return
+-    let active = true
+-    load().then(
+-      (next) => active && setState(next),
+-      (failure: unknown) => active && setError(failure instanceof Error ? failure.message : String(failure)),
+-    )
+-    return () => {
+-      active = false
+-    }
+-  }, [idle, load])
+-
+-  const goTo = useCallback(
+-    async (levelIndex: number) => {
+-      if (!state) return
+-      try {
+-        await attemptRepository.saveProgress({ levelIndex, highestIndex: Math.max(state.progress.highestIndex, levelIndex) })
+-        setState(await load())
+-      } catch (failure) {
+-        setError(failure instanceof Error ? failure.message : String(failure))
+-      }
+-    },
+-    [state, load],
+-  )
+-
+-  return { level: state, error, goTo }
+-}
+diff --git a/src/state/metronome.ts b/src/state/metronome.ts
+new file mode 100644
+index 0000000..0a59db2
+--- /dev/null
++++ b/src/state/metronome.ts
+@@ -0,0 +1,41 @@
++/** Web Audio clicks, scheduled ahead on the audio clock and reported on the performance.now() clock. */
++
++let context: AudioContext | null = null
++
++export interface Clicks {
++  /** performance.now() time at which the first click is heard. */
++  startsAt: number
++  cancel(): void
++}
++
++/** Must be called (directly or earlier) from a user gesture, or the browser keeps audio muted. */
++export async function unlockAudio(): Promise<void> {
++  context ??= new AudioContext()
++  if (context.state !== 'running') await context.resume()
++}
++
++export function playClicks(count: number, beatMs: number, beatsPerMeasure: number): Clicks {
++  const audio = (context ??= new AudioContext())
++  const first = audio.currentTime + 0.1
++  const sources = Array.from({ length: count }, (_, i) => {
++    const at = first + (i * beatMs) / 1000
++    const osc = audio.createOscillator()
++    const gain = audio.createGain()
++    osc.frequency.value = i % beatsPerMeasure === 0 ? 1500 : 1000
++    gain.gain.setValueAtTime(0.25, at)
++    gain.gain.exponentialRampToValueAtTime(0.001, at + 0.05)
++    osc.connect(gain).connect(audio.destination)
++    osc.start(at)
++    osc.stop(at + 0.06)
++    return osc
++  })
++
++  // getOutputTimestamp accounts for the output latency; fall back to an estimate where it is not filled in.
++  const stamp = audio.getOutputTimestamp?.()
++  const startsAt =
++    stamp?.contextTime && stamp.performanceTime
++      ? stamp.performanceTime + (first - stamp.contextTime) * 1000
++      : performance.now() + (first - audio.currentTime + (audio.outputLatency || 0)) * 1000
++
++  return { startsAt, cancel: () => sources.forEach((s) => s.disconnect()) }
++}
+diff --git a/src/state/practice.ts b/src/state/practice.ts
+index b30902c..0cfc633 100644
+--- a/src/state/practice.ts
++++ b/src/state/practice.ts
+@@ -1,23 +1,27 @@
+ import { useCallback, useEffect, useRef, useState } from 'react'
+-import { DEFAULT_LEVELS } from '../engine/curriculum.ts'
+-import { parseItemId } from '../engine/items.ts'
+-import { pickNote, press, startTrial, toAttempt, type ClefChoice, type TargetNote, type Trial } from '../engine/practice.ts'
++import { buildDrill, type Drill } from '../engine/drills.ts'
++import { pickNote, type ClefChoice, type TargetNote } from '../engine/practice.ts'
+ import { createSession, currentExercise, recordAnswer, type SessionState } from '../engine/session.ts'
++import { noteItem } from '../engine/items.ts'
++import { trackById, type TrackId } from '../engine/tracks.ts'
++import { pressRun, runToAttempt, startRun, type Run } from '../engine/validators.ts'
+ import { toEpochMs } from '../storage/index.ts'
+ import { midiManager } from './midi.ts'
+ import { attemptRepository } from './stats.ts'
+ 
+-/** Pause on the green note before the next one. */
++/** Pause on the green notes before the next exercise. */
+ const NEXT_DELAY_MS = 600
+ 
+ /** A guided session follows the engine; a free drill picks random notes. */
+-export type Plan = { mode: 'guided'; levelIndex: number } | { mode: 'free'; choice: ClefChoice }
++export type Plan =
++  | { mode: 'guided'; track: TrackId; levelIndex: number; fingering: boolean }
++  | { mode: 'free'; choice: ClefChoice; fingering: boolean }
+ 
+ export interface Question {
+-  /** Changes for every new note, even if the pitch repeats later. */
++  /** Changes for every new exercise, even if the item repeats later. */
+   number: number
+-  target: TargetNote
+-  /** Why the engine chose this note; null in a free drill. */
++  drill: Drill
++  /** Why the engine chose it; null in a free drill. */
+   reason: string | null
+   /** Planned length of the session; null in a free drill. */
+   total: number | null
+@@ -32,6 +36,7 @@ interface Active {
+   startedAt: number
+   plan: Plan
+   engine: SessionState | null
++  previous: TargetNote | null
+ }
+ 
+ const message = (error: unknown) => (error instanceof Error ? error.message : String(error))
+@@ -39,13 +44,14 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
+ export function usePractice() {
+   const [status, setStatus] = useState<Status>('idle')
+   const [question, setQuestion] = useState<Question | null>(null)
++  const [step, setStep] = useState(0)
+   const [feedback, setFeedback] = useState<Feedback>({ kind: 'none' })
+   const [score, setScore] = useState({ notes: 0, firstTry: 0 })
+   const [suggestStop, setSuggestStop] = useState(false)
+   const [error, setError] = useState<string | null>(null)
+ 
+   const session = useRef<Active | null>(null)
+-  const trial = useRef<Trial | null>(null)
++  const exerciseRun = useRef<Run | null>(null)
+   const current = useRef<Question | null>(null)
+   const timer = useRef<number | undefined>(undefined)
+   /** Settles once every answer given so far is stored. */
+@@ -57,7 +63,7 @@ export function usePractice() {
+     run.current++
+     window.clearTimeout(timer.current)
+     session.current = null
+-    trial.current = null
++    exerciseRun.current = null
+     current.current = null
+     setStatus('idle')
+     setQuestion(null)
+@@ -68,26 +74,33 @@ export function usePractice() {
+     (previous: Question | null) => {
+       const active = session.current
+       if (!active) return
+-      let next: Pick<Question, 'target' | 'reason' | 'total'>
++      const { fingering } = active.plan
++      let next: Pick<Question, 'drill' | 'reason' | 'total'>
+       if (active.engine) {
+         const exercise = currentExercise(active.engine)
+-        if (!exercise) return stop()
+-        next = { target: parseItemId(exercise.itemId), reason: exercise.reason, total: active.engine.queue.length }
++        const outOfTime = Date.now() - active.startedAt >= active.engine.config.session.maxDurationMs
++        if (!exercise || outOfTime) return stop()
++        next = { drill: buildDrill(exercise.itemId, { fingering }), reason: exercise.reason, total: active.engine.queue.length }
+       } else {
+         const choice = active.plan.mode === 'free' ? active.plan.choice : 'both'
+-        next = { target: pickNote(choice, previous?.target ?? null), reason: null, total: null }
++        const target = pickNote(choice, active.previous)
++        active.previous = target
++        next = { drill: buildDrill(noteItem(target.clef, target.pitch).id, { fingering }), reason: null, total: null }
+       }
+-      trial.current = null // no answer is accepted until the note is painted
++      exerciseRun.current = null // no answer is accepted until the notes are painted
+       current.current = { number: (previous?.number ?? 0) + 1, ...next }
++      setStep(0)
+       setFeedback({ kind: 'none' })
+       setQuestion(current.current)
+     },
+     [stop],
+   )
+ 
+-  /** Call with the paint timestamp (performance.now() clock) of the current note. */
++  /** Call with the paint timestamp (performance.now() clock). Only the first paint of an exercise counts. */
+   const shown = useCallback((paintedAt: number) => {
+-    if (current.current) trial.current = startTrial(current.current.target, toEpochMs(paintedAt))
++    if (current.current && !exerciseRun.current) {
++      exerciseRun.current = startRun(current.current.drill, toEpochMs(paintedAt))
++    }
+   }, [])
+ 
+   const start = useCallback(
+@@ -102,11 +115,13 @@ export function usePractice() {
+         let engine: SessionState | null = null
+         if (plan.mode === 'guided') {
+           await saved.current
+-          const attempts = await attemptRepository.attempts()
+-          engine = createSession({ attempts, now: Date.now(), levelIndex: plan.levelIndex })
++          const { levels, config } = trackById(plan.track)
++          const ids = new Set(levels.flatMap((l) => l.itemIds))
++          const attempts = (await attemptRepository.attempts()).filter((a) => ids.has(a.itemId))
++          engine = createSession({ attempts, now: Date.now(), levels, config, levelIndex: plan.levelIndex })
+         }
+         if (token !== run.current) return
+-        session.current = { id: crypto.randomUUID(), startedAt: Date.now(), plan, engine }
++        session.current = { id: crypto.randomUUID(), startedAt: Date.now(), plan, engine, previous: null }
+         setStatus('playing')
+         ask(null)
+       } catch (failure) {
+@@ -123,30 +138,32 @@ export function usePractice() {
+     const unsubscribe = midiManager.onNote((event) => {
+       const active = session.current
+       const asked = current.current
+-      if (event.type !== 'noteOn' || !active || !asked || !trial.current) return
++      if (event.type !== 'noteOn' || !active || !asked || !exerciseRun.current) return
+ 
+-      const answer = press(trial.current, event.midiNote, toEpochMs(event.timestamp))
++      const answer = pressRun(exerciseRun.current, event.midiNote, toEpochMs(event.timestamp))
+       if (answer.result === 'ignored') return
+-      trial.current = answer.trial
+-      if (answer.result === 'wrong') {
+-        setFeedback({ kind: 'wrong', played: event.midiNote })
+-        return
+-      }
+-
+-      const attempt = toAttempt(answer.trial, active.id, `${active.id}:${asked.number}`)
+-      trial.current = null
++      exerciseRun.current = answer.run
++      if (answer.result === 'wrong') return setFeedback({ kind: 'wrong', played: event.midiNote })
++      if (answer.result === 'partial') return
++      setStep(answer.run.step)
++      if (answer.result === 'step') return setFeedback({ kind: 'none' })
++
++      const attempt = runToAttempt(answer.run, active.id, `${active.id}:${asked.number}`)
++      exerciseRun.current = null
++      current.current = null
+       if (active.engine) {
+         active.engine = recordAnswer(active.engine, attempt)
+         setSuggestStop(active.engine.suggestStop)
+       }
+       setFeedback({ kind: 'right', readingMs: attempt.firstPressAt - attempt.shownAt })
+       setScore((s) => ({ notes: s.notes + 1, firstTry: s.firstTry + (attempt.correct ? 1 : 0) }))
+-      // The session is rewritten after each note, so closing the tab loses nothing.
+-      const level = active.plan.mode === 'guided' ? DEFAULT_LEVELS[active.plan.levelIndex].id : 'free'
++      // The session is rewritten after each exercise, so closing the tab loses nothing.
++      const level =
++        active.plan.mode === 'guided' ? `${active.plan.track}:${trackById(active.plan.track).levels[active.plan.levelIndex].id}` : 'free'
+       saved.current = saved.current
+         .then(() => attemptRepository.saveSession({ id: active.id, startedAt: active.startedAt, endedAt: Date.now(), level }))
+         .then(() => attemptRepository.addAttempt(attempt))
+-        .catch((failure: unknown) => setError(`The last note was not saved: ${message(failure)}`))
++        .catch((failure: unknown) => setError(`The last answer was not saved: ${message(failure)}`))
+       timer.current = window.setTimeout(() => ask(asked), NEXT_DELAY_MS)
+     })
+     return () => {
+@@ -158,5 +175,5 @@ export function usePractice() {
+   /** Resolves when the answers are stored: wait for it before reading the history. */
+   const whenSaved = useCallback(() => saved.current, [])
+ 
+-  return { status, question, feedback, score, suggestStop, error, start, stop, shown, whenSaved }
++  return { status, question, step, feedback, score, suggestStop, error, start, stop, shown, whenSaved }
+ }
+diff --git a/src/state/progress.ts b/src/state/progress.ts
+new file mode 100644
+index 0000000..66fc252
+--- /dev/null
++++ b/src/state/progress.ts
+@@ -0,0 +1,71 @@
++import { useCallback, useEffect, useState } from 'react'
++import { unlockStatus } from '../engine/curriculum.ts'
++import { rhythmStatus, RHYTHM_LEVELS } from '../engine/rhythm.ts'
++import { TRACKS, type TrackId } from '../engine/tracks.ts'
++import type { Progress } from '../storage/index.ts'
++import { attemptRepository } from './stats.ts'
++
++export type AnyTrack = TrackId | 'rhythm'
++
++export interface LevelState {
++  track: AnyTrack
++  titles: string[]
++  progress: Progress
++  ready: boolean
++  conditions: { name: string; met: boolean; explanation: string }[]
++}
++
++async function read(track: AnyTrack): Promise<LevelState> {
++  const levels = track === 'rhythm' ? RHYTHM_LEVELS : TRACKS.find((t) => t.id === track)!.levels
++  const stored = (await attemptRepository.trackProgress())[track] ?? { levelIndex: 0, highestIndex: 0 }
++  const last = levels.length - 1
++  const progress = { levelIndex: Math.min(stored.levelIndex, last), highestIndex: Math.min(stored.highestIndex, last) }
++  let status
++  if (track === 'rhythm') {
++    status = rhythmStatus(RHYTHM_LEVELS[progress.levelIndex], await attemptRepository.rhythmAttempts())
++  } else {
++    const { levels: ladder, config } = TRACKS.find((t) => t.id === track)!
++    const ids = new Set(ladder.flatMap((l) => l.itemIds))
++    const attempts = (await attemptRepository.attempts()).filter((a) => ids.has(a.itemId))
++    status = unlockStatus(ladder[progress.levelIndex], attempts, Date.now(), config)
++  }
++  return { track, titles: levels.map((l) => l.title), progress, ready: status.ready, conditions: status.conditions }
++}
++
++/**
++ * The current level of a track and how far it is from unlocking the next one.
++ * Reloads each time `idle` becomes true, after `whenSaved` settles.
++ */
++export function useProgress(track: AnyTrack, idle: boolean, whenSaved: () => Promise<unknown>) {
++  const [state, setState] = useState<LevelState | null>(null)
++  const [error, setError] = useState<string | null>(null)
++  const fail = (failure: unknown) => setError(failure instanceof Error ? failure.message : String(failure))
++
++  useEffect(() => {
++    if (!idle) return
++    let active = true
++    whenSaved()
++      .then(() => read(track))
++      .then((next) => active && setState(next), (failure: unknown) => active && fail(failure))
++    return () => {
++      active = false
++    }
++  }, [track, idle, whenSaved])
++
++  const goTo = useCallback(
++    async (levelIndex: number) => {
++      if (!state) return
++      try {
++        const highestIndex = Math.max(state.progress.highestIndex, levelIndex)
++        await attemptRepository.saveTrackProgress(state.track, { levelIndex, highestIndex })
++        setState(await read(state.track))
++      } catch (failure) {
++        fail(failure)
++      }
++    },
++    [state],
++  )
++
++  // Never show the level of the previously selected track.
++  return { level: state?.track === track ? state : null, error, goTo }
++}
+diff --git a/src/state/rhythm.ts b/src/state/rhythm.ts
+new file mode 100644
+index 0000000..5cff575
+--- /dev/null
++++ b/src/state/rhythm.ts
+@@ -0,0 +1,176 @@
++import { useCallback, useEffect, useRef, useState } from 'react'
++import { flattenExercise } from '../notation/exercise.ts'
++import type { Exercise } from '../notation/types.ts'
++import {
++  beatsIn,
++  DEFAULT_RHYTHM_CONFIG,
++  evaluateRhythm,
++  onsetTimes,
++  patternKey,
++  pickPattern,
++  rhythmExercise,
++  RHYTHM_LEVELS,
++  toRhythmAttempt,
++  type RhythmPress,
++  type RhythmResult,
++} from '../engine/rhythm.ts'
++import { playClicks, unlockAudio, type Clicks } from './metronome.ts'
++import { midiManager } from './midi.ts'
++import { attemptRepository } from './stats.ts'
++
++const LOOK_MS = 2000
++const RESULT_MS = 3500
++
++export interface RhythmQuestion {
++  number: number
++  exercise: Exercise
++  pitched: boolean
++}
++
++export type RhythmPhase =
++  | { kind: 'look' }
++  | { kind: 'beat'; countIn: boolean; beat: number }
++  | { kind: 'result'; result: RhythmResult }
++
++interface Active {
++  id: string
++  startedAt: number
++  levelIndex: number
++  tempo: number
++  offsetMs: number
++  previous: string | null
++  number: number
++}
++
++export function useRhythm() {
++  const [question, setQuestion] = useState<RhythmQuestion | null>(null)
++  const [phase, setPhase] = useState<RhythmPhase>({ kind: 'look' })
++  const [score, setScore] = useState({ played: 0, clean: 0 })
++  const [error, setError] = useState<string | null>(null)
++
++  const session = useRef<Active | null>(null)
++  const presses = useRef<RhythmPress[] | null>(null)
++  const clicks = useRef<Clicks | null>(null)
++  const timer = useRef<number | undefined>(undefined)
++  const frame = useRef<number | undefined>(undefined)
++  const saved = useRef<Promise<unknown>>(Promise.resolve())
++  const token = useRef(0)
++  /** The latest `next`, for the timers and `start`. */
++  const nextRef = useRef<() => Promise<void>>(async () => {})
++
++  const halt = useCallback(() => {
++    token.current++
++    window.clearTimeout(timer.current)
++    if (frame.current !== undefined) cancelAnimationFrame(frame.current)
++    clicks.current?.cancel()
++    presses.current = null
++    session.current = null
++  }, [])
++
++  const stop = useCallback(() => {
++    halt()
++    setQuestion(null)
++  }, [halt])
++
++  const next = useCallback(async () => {
++    const run = token.current
++    const active = session.current
++    if (!active) return
++    if (active.number >= DEFAULT_RHYTHM_CONFIG.sessionLength || Date.now() - active.startedAt >= 15 * 60_000) return stop()
++
++    const level = RHYTHM_LEVELS[active.levelIndex]
++    await saved.current
++    const history = await attemptRepository.rhythmAttempts()
++    if (run !== token.current) return
++    const pattern = pickPattern(level, history, active.previous)
++    const exercise = rhythmExercise(pattern, level.pitched)
++    active.previous = pattern.id
++    active.number++
++    setPhase({ kind: 'look' })
++    setQuestion({ number: active.number, exercise, pitched: level.pitched })
++
++    timer.current = window.setTimeout(() => {
++      const beats = beatsIn(pattern.time)
++      const beatMs = 60_000 / active.tempo
++      // One measure of count-in, then the two measures of the pattern.
++      const total = beats.count * 3
++      clicks.current = playClicks(total, beatMs, beats.count)
++      const clickStart = clicks.current.startsAt
++      const downbeat = clickStart + beats.count * beatMs
++      presses.current = []
++
++      const tick = () => {
++        const beat = Math.floor((performance.now() - clickStart) / beatMs)
++        if (beat >= 0 && beat < total) {
++          setPhase((p) => {
++            const countIn = beat < beats.count
++            const inMeasure = beat % beats.count
++            return p.kind === 'beat' && p.beat === inMeasure && p.countIn === countIn ? p : { kind: 'beat', countIn, beat: inMeasure }
++          })
++        }
++        frame.current = requestAnimationFrame(tick)
++      }
++      tick()
++
++      timer.current = window.setTimeout(
++        () => {
++          cancelAnimationFrame(frame.current!)
++          const onsets = onsetTimes(pattern, active.tempo).map((t) => downbeat + t + active.offsetMs)
++          const pitches = level.pitched ? flattenExercise(exercise).map((e) => e.midi[0]) : null
++          // Presses long before the first note are warming the fingers up, not part of the answer.
++          const played = (presses.current ?? []).filter((p) => p.at >= onsets[0] - Math.min(400, beatMs / 2))
++          presses.current = null
++          const result = evaluateRhythm(onsets, played, pitches)
++          setPhase({ kind: 'result', result })
++          setScore((s) => ({ played: s.played + 1, clean: s.clean + (result.clean ? 1 : 0) }))
++          const attempt = toRhythmAttempt(result, {
++            sessionId: active.id,
++            patternId: patternKey(level, pattern),
++            at: Date.now(),
++            tempo: active.tempo,
++          })
++          saved.current = saved.current
++            .then(() => attemptRepository.addRhythmAttempt(attempt))
++            .catch((failure: unknown) => setError(`The last pattern was not saved: ${String(failure)}`))
++          timer.current = window.setTimeout(() => void nextRef.current(), RESULT_MS)
++        },
++        downbeat + beats.count * 2 * beatMs + 200 - performance.now(),
++      )
++    }, LOOK_MS)
++  }, [stop])
++
++  useEffect(() => {
++    nextRef.current = next
++  }, [next])
++
++  const start = useCallback(
++    async (levelIndex: number, tempo: number, offsetMs: number) => {
++      halt()
++      setError(null)
++      setScore({ played: 0, clean: 0 })
++      try {
++        await unlockAudio()
++        session.current = { id: crypto.randomUUID(), startedAt: Date.now(), levelIndex, tempo, offsetMs, previous: null, number: 0 }
++        await nextRef.current()
++      } catch (failure) {
++        setError(`The session could not start: ${failure instanceof Error ? failure.message : String(failure)}`)
++      }
++    },
++    [halt],
++  )
++
++  useEffect(() => {
++    void midiManager.init()
++    const unsubscribe = midiManager.onNote((event) => {
++      if (event.type === 'noteOn') presses.current?.push({ at: event.timestamp, midi: event.midiNote })
++    })
++    return () => {
++      unsubscribe()
++      halt()
++    }
++  }, [halt])
++
++  const whenSaved = useCallback(() => saved.current, [])
++
++  return { question, phase, score, error, start, stop, whenSaved }
++}
+diff --git a/src/state/stats.ts b/src/state/stats.ts
+index b488554..be0c781 100644
+--- a/src/state/stats.ts
++++ b/src/state/stats.ts
+@@ -1,9 +1,9 @@
+ import { useEffect, useState } from 'react'
+ import { DexieAttemptRepository, sampleHistory } from '../storage/index.ts'
+-import type { AttemptRepository, ProgressRepository, Attempt, Session } from '../storage/index.ts'
++import type { AttemptRepository, ProgressRepository, RhythmRepository, Attempt, Session } from '../storage/index.ts'
+ 
+ /** One repository for the whole app. */
+-export const attemptRepository: AttemptRepository & ProgressRepository = new DexieAttemptRepository()
++export const attemptRepository: AttemptRepository & ProgressRepository & RhythmRepository = new DexieAttemptRepository()
+ 
+ export interface History {
+   attempts: readonly Attempt[]
+diff --git a/src/storage/db.ts b/src/storage/db.ts
+index 1726a08..88495ed 100644
+--- a/src/storage/db.ts
++++ b/src/storage/db.ts
+@@ -1,10 +1,11 @@
+ import { Dexie, type EntityTable } from 'dexie'
+-import type { Attempt, Session, Setting } from './types.ts'
++import type { Attempt, RhythmAttempt, Session, Setting } from './types.ts'
+ 
+ export type SolfaDb = Dexie & {
+   attempts: EntityTable<Attempt, 'id'>
+   sessions: EntityTable<Session, 'id'>
+   settings: EntityTable<Setting, 'key'>
++  rhythm: EntityTable<RhythmAttempt, 'id'>
+ }
+ 
+ export function createDb(name = 'solfa'): SolfaDb {
+@@ -15,5 +16,6 @@ export function createDb(name = 'solfa'): SolfaDb {
+     sessions: 'id, startedAt',
+   })
+   db.version(2).stores({ settings: 'key' })
++  db.version(3).stores({ rhythm: '++id, at, patternId' })
+   return db
+ }
+diff --git a/src/storage/index.ts b/src/storage/index.ts
+index 94cd780..4f78198 100644
+--- a/src/storage/index.ts
++++ b/src/storage/index.ts
+@@ -1,8 +1,8 @@
+ export { createDb } from './db.ts'
+ export type { SolfaDb } from './db.ts'
+ export { DexieAttemptRepository } from './repositories.ts'
+-export type { AttemptRepository, ProgressRepository } from './repositories.ts'
++export type { AttemptRepository, ProgressRepository, RhythmRepository } from './repositories.ts'
+ export * from './stats.ts'
+ export { sampleHistory, seededRandom } from './sample.ts'
+ export { itemIdFor, toEpochMs } from './types.ts'
+-export type { Accidental, Attempt, NewAttempt, Progress, Session, Setting } from './types.ts'
++export type { Accidental, Attempt, NewAttempt, Progress, Session, Setting, TrackProgress, NewRhythmAttempt, RhythmAttempt } from './types.ts'
+diff --git a/src/storage/repositories.ts b/src/storage/repositories.ts
+index 361b550..f318d1e 100644
+--- a/src/storage/repositories.ts
++++ b/src/storage/repositories.ts
+@@ -1,5 +1,6 @@
++import { LEGACY_LEVEL_INDEX } from '../engine/curriculum.ts'
+ import { createDb, type SolfaDb } from './db.ts'
+-import type { Attempt, NewAttempt, Progress, Session } from './types.ts'
++import type { Attempt, NewAttempt, NewRhythmAttempt, Progress, RhythmAttempt, Session, TrackProgress } from './types.ts'
+ 
+ /** Storage behind an interface, so IndexedDB can later be swapped for SQLite (Tauri). */
+ export interface AttemptRepository {
+@@ -16,24 +17,46 @@ export interface AttemptRepository {
+ }
+ 
+ export interface ProgressRepository {
+-  progress(): Promise<Progress>
+-  saveProgress(progress: Progress): Promise<void>
++  trackProgress(): Promise<TrackProgress>
++  saveTrackProgress(track: string, progress: Progress): Promise<void>
+ }
+ 
+-export class DexieAttemptRepository implements AttemptRepository, ProgressRepository {
++export interface RhythmRepository {
++  addRhythmAttempt(attempt: NewRhythmAttempt): Promise<void>
++  /** Oldest first. */
++  rhythmAttempts(): Promise<RhythmAttempt[]>
++}
++
++export class DexieAttemptRepository implements AttemptRepository, ProgressRepository, RhythmRepository {
+   private readonly db: SolfaDb
+ 
+   constructor(db: SolfaDb = createDb()) {
+     this.db = db
+   }
+ 
+-  async progress(): Promise<Progress> {
+-    const stored = await this.db.settings.get('progress')
+-    return (stored?.value as Progress | undefined) ?? { levelIndex: 0, highestIndex: 0 }
++  async trackProgress(): Promise<TrackProgress> {
++    const stored = await this.db.settings.get('tracks')
++    if (stored) return stored.value as TrackProgress
++    // Progress saved before there were tracks belongs to the notes ladder.
++    const legacy = (await this.db.settings.get('progress'))?.value as Progress | undefined
++    if (!legacy) return {}
++    const map = (i: number) => LEGACY_LEVEL_INDEX[i] ?? 0
++    return { notes: { levelIndex: map(legacy.levelIndex), highestIndex: map(legacy.highestIndex) } }
++  }
++
++  async saveTrackProgress(track: string, progress: Progress): Promise<void> {
++    await this.db.transaction('rw', this.db.settings, async () => {
++      const all = await this.trackProgress()
++      await this.db.settings.put({ key: 'tracks', value: { ...all, [track]: progress } })
++    })
++  }
++
++  async addRhythmAttempt(attempt: NewRhythmAttempt): Promise<void> {
++    await this.db.rhythm.add({ ...attempt })
+   }
+ 
+-  async saveProgress(progress: Progress): Promise<void> {
+-    await this.db.settings.put({ key: 'progress', value: progress })
++  rhythmAttempts(): Promise<RhythmAttempt[]> {
++    return this.db.rhythm.orderBy('at').toArray()
+   }
+ 
+   addAttempt(attempt: NewAttempt): Promise<number> {
+diff --git a/src/storage/types.ts b/src/storage/types.ts
+index e536f44..31a6040 100644
+--- a/src/storage/types.ts
++++ b/src/storage/types.ts
+@@ -57,6 +57,29 @@ export interface Progress {
+   highestIndex: number
+ }
+ 
++/** Progress of each curriculum track, by track id. */
++export type TrackProgress = Partial<Record<string, Progress>>
++
++/** One rhythm exercise. Kept apart from note attempts: its measure is timing, not reading time. */
++export interface NewRhythmAttempt {
++  sessionId: string
++  patternId: string
++  at: number
++  tempo: number
++  /** Every onset played in time (and at the right pitch), with no extra press. */
++  clean: boolean
++  missed: number
++  extra: number
++  wrongPitch: number
++  /** Signed mean error of matched onsets: negative = early. Null when nothing matched. */
++  meanErrorMs: number | null
++  meanAbsErrorMs: number | null
++}
++
++export interface RhythmAttempt extends NewRhythmAttempt {
++  id: number
++}
++
+ export function itemIdFor(clef: Clef, pitch: string, accidental: Accidental = 'natural'): string {
+   return `note:${clef}:${pitch}:${accidental}`
+ }
+diff --git a/src/ui/components/DrillStaff.tsx b/src/ui/components/DrillStaff.tsx
+new file mode 100644
+index 0000000..6b6b69c
+--- /dev/null
++++ b/src/ui/components/DrillStaff.tsx
+@@ -0,0 +1,55 @@
++import { useEffect, useRef } from 'react'
++import { sliceExercise, type Drill } from '../../engine/drills.ts'
++import { flattenExercise, renderExercise, type RenderedExercise } from '../../notation/index.ts'
++
++interface Props {
++  drill: Drill
++  /** Step being waited for; `steps.length` once finished. */
++  step: number
++  wrong: boolean
++  /** Also show the measure after the one being played. */
++  readAhead: boolean
++  onShown: (paintedAt: number) => void
++}
++
++export function DrillStaff({ drill, step, wrong, readAhead, onShown }: Props) {
++  const host = useRef<HTMLDivElement>(null)
++  const rendered = useRef<RenderedExercise | null>(null)
++  const measure = drill.steps[Math.min(step, drill.steps.length - 1)].measure
++  // Traps need the whole line: the sign that decides the answer may be in the earlier measure.
++  const wholeLine = drill.itemId.startsWith('trap:')
++  const from = wholeLine ? 0 : measure
++  const count = wholeLine ? drill.exercise.measures.length : readAhead ? 2 : 1
++
++  useEffect(() => {
++    const exercise = sliceExercise(drill.exercise, from, count)
++    const notes = exercise.measures.reduce((n, m) => n + m.events.length, 0)
++    const single = notes === 1
++    const handle = renderExercise(exercise, {
++      container: host.current!,
++      width: single ? 240 : exercise.measures.length > 1 ? 560 : 360,
++      scale: single ? 1.6 : 1.3,
++      hideTimeSignature: true,
++      continues: from + count < drill.exercise.measures.length,
++      onPainted: (stamps) => onShown(stamps[0].paintedAt),
++    })
++    rendered.current = handle
++    return () => handle.destroy()
++  }, [drill, from, count, onShown])
++
++  useEffect(() => {
++    const staff = rendered.current
++    if (!staff) return
++    const offset = flattenExercise(drill.exercise).filter((e) => e.measure < from).length
++    staff.clearHighlights()
++    drill.steps.forEach((s, i) => {
++      const state = i < step ? 'correct' : i > step ? 'none' : wrong ? 'wrong' : drill.steps.length > 1 ? 'current' : 'none'
++      for (const tone of s.tones) {
++        const index = tone.eventIndex - offset
++        if (index >= 0 && index < staff.events.length) staff.highlightNote(index, state)
++      }
++    })
++  }, [drill, step, wrong, from, count])
++
++  return <div ref={host} className="mx-auto w-fit max-w-full [&_svg]:!h-auto [&_svg]:max-w-full" />
++}
+diff --git a/src/ui/components/LevelPanel.tsx b/src/ui/components/LevelPanel.tsx
+index 9885abb..84f9eb6 100644
+--- a/src/ui/components/LevelPanel.tsx
++++ b/src/ui/components/LevelPanel.tsx
+@@ -1,20 +1,20 @@
+-import { DEFAULT_LEVELS } from '../../engine/curriculum.ts'
+-import type { LevelState } from '../../state/level.ts'
++import type { LevelState } from '../../state/progress.ts'
+ 
+ export function LevelPanel({ level, onGoTo }: { level: LevelState; onGoTo: (index: number) => void }) {
+   const { levelIndex, highestIndex } = level.progress
+-  const hasNext = levelIndex < DEFAULT_LEVELS.length - 1
+-  const canUnlock = hasNext && levelIndex === highestIndex && level.unlock.ready
++  const count = level.titles.length
++  const hasNext = levelIndex < count - 1
++  const canUnlock = hasNext && levelIndex === highestIndex && level.ready
+ 
+   return (
+     <section className="mx-auto max-w-md text-left" aria-label="Level">
+       <h2 className="text-center">
+-        Level {levelIndex + 1} of {DEFAULT_LEVELS.length}: {DEFAULT_LEVELS[levelIndex].title}
++        Level {levelIndex + 1} of {count}: {level.titles[levelIndex]}
+       </h2>
+ 
+       {hasNext && levelIndex === highestIndex && (
+         <ul className="mt-3 text-muted">
+-          {level.unlock.conditions.map((c) => (
++          {level.conditions.map((c) => (
+             <li key={c.name} className="flex gap-2">
+               <span className={c.met ? 'text-ink' : ''} aria-label={c.met ? 'Met' : 'Not met yet'}>
+                 {c.met ? '✓' : '○'}
+diff --git a/src/ui/components/OtherStats.tsx b/src/ui/components/OtherStats.tsx
+new file mode 100644
+index 0000000..cae2b06
+--- /dev/null
++++ b/src/ui/components/OtherStats.tsx
+@@ -0,0 +1,115 @@
++import { useEffect, useState } from 'react'
++import { patternKey, RHYTHM_LEVELS } from '../../engine/rhythm.ts'
++import { median, readingTimes, type Attempt, type RhythmAttempt } from '../../storage/index.ts'
++import { attemptRepository } from '../../state/stats.ts'
++import { itemLabel, percent, seconds } from '../format.ts'
++
++function row(label: string, group: readonly Attempt[]) {
++  return (
++    <tr key={label}>
++      <td>{label}</td>
++      <td>{group.length}</td>
++      <td>{percent(group.filter((a) => a.correct).length / group.length)}</td>
++      <td>{seconds(median(readingTimes(group)))}</td>
++    </tr>
++  )
++}
++
++const HEAD = (first: string) => (
++  <thead>
++    <tr>
++      <th>{first}</th>
++      <th>Attempts</th>
++      <th>Right first time</th>
++      <th>Median time</th>
++    </tr>
++  </thead>
++)
++
++/** Each hand on its own, then every exercise that is not a single note. */
++export function ExerciseStats({ attempts }: { attempts: readonly Attempt[] }) {
++  // Single notes and one-hand phrases; two-hand material belongs to neither hand.
++  const oneHand = attempts.filter((a) => a.itemId.startsWith('note:') || /^hands:(right|left):/.test(a.itemId))
++  const hands = (['right', 'left'] as const).map((h) => [h, oneHand.filter((a) => a.hand === h)] as const)
++  const others = new Map<string, Attempt[]>()
++  for (const a of attempts) {
++    if (a.itemId.startsWith('note:')) continue
++    const group = others.get(a.itemId)
++    if (group) group.push(a)
++    else others.set(a.itemId, [a])
++  }
++
++  return (
++    <section className="mt-10 border-t border-rule pt-6">
++      <h2 className="mb-2">Hand by hand</h2>
++      <table className="ledger">
++        {HEAD('Hand')}
++        <tbody>{hands.map(([h, group]) => group.length > 0 && row(h === 'right' ? 'Right' : 'Left', group))}</tbody>
++      </table>
++      {others.size > 0 && (
++        <>
++          <h2 className="mt-8 mb-2">Intervals, accidentals, phrases</h2>
++          <table className="ledger">
++            {HEAD('Exercise')}
++            <tbody>{[...others].sort(([a], [b]) => a.localeCompare(b)).map(([id, group]) => row(itemLabel(id), group))}</tbody>
++          </table>
++        </>
++      )}
++    </section>
++  )
++}
++
++export function RhythmStats() {
++  const [history, setHistory] = useState<RhythmAttempt[]>([])
++  useEffect(() => {
++    let active = true
++    attemptRepository.rhythmAttempts().then(
++      (list) => active && setHistory(list),
++      () => undefined, // the screen already reports an unreadable database
++    )
++    return () => {
++      active = false
++    }
++  }, [])
++  if (history.length === 0) return null
++
++  const mean = (values: (number | null)[]) => {
++    const list = values.filter((v) => v !== null)
++    return list.length === 0 ? null : Math.round(list.reduce((a, b) => a + b, 0) / list.length)
++  }
++
++  return (
++    <section className="mt-10 border-t border-rule pt-6">
++      <h2 className="mb-2">Rhythm</h2>
++      <table className="ledger">
++        <thead>
++          <tr>
++            <th>Level</th>
++            <th>Patterns</th>
++            <th>Clean</th>
++            <th>Off the beat</th>
++            <th>Drift</th>
++          </tr>
++        </thead>
++        <tbody>
++          {RHYTHM_LEVELS.map((level) => {
++            const ids = new Set(level.patterns.map((p) => patternKey(level, p)))
++            const group = history.filter((a) => ids.has(a.patternId))
++            if (group.length === 0) return null
++            const abs = mean(group.map((a) => a.meanAbsErrorMs))
++            const drift = mean(group.map((a) => a.meanErrorMs))
++            return (
++              <tr key={level.id}>
++                <td>{level.title}</td>
++                <td>{group.length}</td>
++                <td>{percent(group.filter((a) => a.clean).length / group.length)}</td>
++                <td>{abs === null ? '–' : `${abs} ms`}</td>
++                <td>{drift === null ? '–' : drift < -30 ? `rushing ${-drift} ms` : drift > 30 ? `dragging ${drift} ms` : 'steady'}</td>
++              </tr>
++            )
++          })}
++        </tbody>
++      </table>
++    </section>
++  )
++}
+diff --git a/src/ui/components/RhythmPractice.tsx b/src/ui/components/RhythmPractice.tsx
+new file mode 100644
+index 0000000..eb6beb4
+--- /dev/null
++++ b/src/ui/components/RhythmPractice.tsx
+@@ -0,0 +1,146 @@
++import { useEffect, useRef, useState } from 'react'
++import { beatsIn, DEFAULT_RHYTHM_CONFIG } from '../../engine/rhythm.ts'
++import { renderExercise, type RenderedExercise } from '../../notation/index.ts'
++import { useProgress } from '../../state/progress.ts'
++import { useRhythm, type RhythmPhase, type RhythmQuestion } from '../../state/rhythm.ts'
++import { LevelPanel } from './LevelPanel.tsx'
++
++const TEMPO_KEY = 'solfa.tempo'
++const OFFSET_KEY = 'solfa.offsetMs'
++
++function stored(key: string, fallback: number): number {
++  const value = Number(localStorage.getItem(key) ?? fallback)
++  return Number.isFinite(value) ? value : fallback
++}
++
++function RhythmStaff({ question, phase }: { question: RhythmQuestion; phase: RhythmPhase }) {
++  const host = useRef<HTMLDivElement>(null)
++  const rendered = useRef<RenderedExercise | null>(null)
++
++  useEffect(() => {
++    const handle = renderExercise(question.exercise, { container: host.current!, width: 640, scale: 1.2 })
++    rendered.current = handle
++    return () => handle.destroy()
++  }, [question])
++
++  useEffect(() => {
++    const staff = rendered.current
++    if (!staff) return
++    staff.clearHighlights()
++    if (phase.kind !== 'result') return
++    const { errors, pitchOk } = phase.result
++    errors.forEach((error, i) => staff.highlightNote(i, error !== null && pitchOk[i] && Math.abs(error) <= DEFAULT_RHYTHM_CONFIG.toleranceMs ? 'correct' : 'wrong'))
++  }, [phase, question])
++
++  return <div ref={host} className="mx-auto w-fit max-w-full [&_svg]:!h-auto [&_svg]:max-w-full" />
++}
++
++function Verdict({ phase }: { phase: RhythmPhase }) {
++  if (phase.kind !== 'result') return null
++  const { clean, missed, extra, wrongPitch, meanErrorMs, meanAbsErrorMs, tendency } = phase.result
++  const problems = [
++    missed > 0 && `${missed} missed`,
++    extra > 0 && `${extra} extra`,
++    wrongPitch > 0 && `${wrongPitch} wrong pitch`,
++  ].filter(Boolean)
++  const timing =
++    meanAbsErrorMs === null
++      ? ''
++      : `${Math.round(meanAbsErrorMs)} ms from the beat on average, ${
++          tendency === 'steady' ? 'no drift' : `${tendency} by ${Math.abs(Math.round(meanErrorMs!))} ms`
++        }`
++  return <>{[clean ? 'Clean' : 'Not clean yet', ...problems, timing].filter(Boolean).join(' · ')}</>
++}
++
++export function RhythmPractice({ connected }: { connected: boolean }) {
++  const { question, phase, score, error, start, stop, whenSaved } = useRhythm()
++  const { level, error: levelError, goTo } = useProgress('rhythm', question === null, whenSaved)
++  const [tempo, setTempo] = useState(() => stored(TEMPO_KEY, 70))
++  const [offset, setOffset] = useState(() => stored(OFFSET_KEY, 0))
++
++  const beatsPerMeasure = question ? beatsIn(question.exercise.timeSignature).count : 0
++
++  return (
++    <div className="mt-6">
++      {question === null ? (
++        <>
++          {score.played > 0 && (
++            <p className="mb-6 text-xl">
++              Session saved: {score.played} patterns, {score.clean} clean.
++            </p>
++          )}
++          {level && <LevelPanel level={level} onGoTo={(i) => void goTo(i)} />}
++          <div className="mt-6 flex flex-wrap justify-center gap-5">
++            <label>
++              Tempo{' '}
++              <input
++                type="number"
++                min={40}
++                max={140}
++                className="btn w-20"
++                value={tempo}
++                onChange={(e) => {
++                  setTempo(Number(e.target.value))
++                  localStorage.setItem(TEMPO_KEY, e.target.value)
++                }}
++              />
++            </label>
++            <label title="Raise it if every session reads as dragging, lower it if every session reads as rushing.">
++              Timing offset (ms){' '}
++              <input
++                type="number"
++                step={10}
++                className="btn w-20"
++                value={offset}
++                onChange={(e) => {
++                  setOffset(Number(e.target.value))
++                  localStorage.setItem(OFFSET_KEY, e.target.value)
++                }}
++              />
++            </label>
++          </div>
++          <button
++            type="button"
++            className="btn mt-5 px-8 py-1 text-xl"
++            disabled={!connected || !level || tempo < 40 || tempo > 140}
++            onClick={() => level && void start(level.progress.levelIndex, tempo, offset)}
++          >
++            Start session
++          </button>
++        </>
++      ) : (
++        <>
++          <p className="text-muted italic">
++            {question.pitched ? 'Play the written notes in time.' : 'Tap the rhythm on any single key.'} Count-in first.
++          </p>
++          <RhythmStaff question={question} phase={phase} />
++          <div className="mt-2 flex min-h-8 items-center justify-center gap-3" aria-live="off">
++            {phase.kind === 'look' && <span className="italic text-muted">Look ahead…</span>}
++            {phase.kind === 'beat' &&
++              Array.from({ length: beatsPerMeasure }, (_, i) => (
++                <span
++                  key={i}
++                  className={`flex size-8 items-center justify-center rounded-full border ${
++                    i === phase.beat ? 'border-cover bg-cover text-paper' : 'border-rule text-muted'
++                  }`}
++                >
++                  {i + 1}
++                </span>
++              ))}
++            {phase.kind === 'beat' && <span className="italic text-muted">{phase.countIn ? 'count-in' : 'play'}</span>}
++          </div>
++          <p className="min-h-8 text-xl" aria-live="polite">
++            <Verdict phase={phase} />
++          </p>
++          <p className="mt-3 text-muted">
++            {score.played} played, {score.clean} clean
++          </p>
++          <button type="button" className="btn mt-3" onClick={stop}>
++            Stop
++          </button>
++        </>
++      )}
++      {[error, levelError].map((text) => text && <p key={text} role="alert" className="mt-4 text-pencil">{text}</p>)}
++    </div>
++  )
++}
+diff --git a/src/ui/format.ts b/src/ui/format.ts
+index 0258378..e3a6da6 100644
+--- a/src/ui/format.ts
++++ b/src/ui/format.ts
+@@ -18,3 +18,22 @@ export function percent(share: number | null): string {
+ export function shortDate(time: number): string {
+   return new Date(time).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })
+ }
++
++/** Readable name of an item other than a single note, e.g. "Treble fifths" or "Right hand, steps". */
++export function itemLabel(itemId: string): string {
++  const [kind, a, b, c] = itemId.split(':')
++  const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
++  if (kind === 'interval') return `${cap(a)} ${b === 'step' ? 'steps' : b === 'third' ? 'skips (thirds)' : 'fifths'}`
++  if (kind === 'trap') {
++    const names: Record<string, string> = {
++      carry: 'accidental carried in the measure',
++      barline: 'accidental cancelled by the bar line',
++      cancel: 'natural sign',
++      octave: 'same letter, other octave',
++    }
++    return `${cap(b)}: ${names[a]}`
++  }
++  if (kind === 'key') return `Key of ${a}: ${b} ${noteLabel(c)}`
++  if (kind === 'hands') return a === 'both' ? `Both hands, ${b === 'held' ? 'one holding' : 'together'}` : `${cap(a)} hand, ${b}`
++  return itemId
++}
+diff --git a/src/ui/screens/PracticeScreen.tsx b/src/ui/screens/PracticeScreen.tsx
+index 2c02c90..adeb9b5 100644
+--- a/src/ui/screens/PracticeScreen.tsx
++++ b/src/ui/screens/PracticeScreen.tsx
+@@ -1,13 +1,15 @@
+-import { useEffect, useRef, useState } from 'react'
++import { useState } from 'react'
+ import { Link } from 'react-router'
+ import type { ClefChoice } from '../../engine/practice.ts'
++import { TRACKS, trackById, type TrackId } from '../../engine/tracks.ts'
+ import { midiToNoteName, prettyNoteName } from '../../midi/index.ts'
+-import { note, renderExercise, type RenderedExercise } from '../../notation/index.ts'
+-import { useLevel } from '../../state/level.ts'
+ import { useMidiState } from '../../state/midi.ts'
+-import { usePractice, type Feedback, type Question } from '../../state/practice.ts'
++import { usePractice } from '../../state/practice.ts'
++import { useProgress, type AnyTrack } from '../../state/progress.ts'
++import { DrillStaff } from '../components/DrillStaff.tsx'
+ import { LevelPanel } from '../components/LevelPanel.tsx'
+-import { noteLabel, seconds } from '../format.ts'
++import { RhythmPractice } from '../components/RhythmPractice.tsx'
++import { seconds } from '../format.ts'
+ 
+ const CHOICES: [ClefChoice, string][] = [
+   ['treble', 'Treble'],
+@@ -15,111 +17,103 @@ const CHOICES: [ClefChoice, string][] = [
+   ['both', 'Both'],
+ ]
+ 
+-function NoteOnStaff({ question, feedback, onShown }: { question: Question; feedback: Feedback; onShown: (at: number) => void }) {
+-  const host = useRef<HTMLDivElement>(null)
+-  const rendered = useRef<RenderedExercise | null>(null)
++const TABS: [AnyTrack, string][] = [...TRACKS.map((t): [AnyTrack, string] => [t.id, t.title]), ['rhythm', 'Rhythm']]
+ 
+-  useEffect(() => {
+-    const { clef, pitch, accidental = 'natural' } = question.target
+-    const sign = { sharp: '#', flat: 'b', natural: '' }[accidental]
+-    const handle = renderExercise(
+-      {
+-        id: `practice:${question.number}`,
+-        clef,
+-        keySignature: 'C',
+-        timeSignature: { beats: 4, beatValue: 4 },
+-        measures: [{ events: [note(`${pitch[0]}${sign}${pitch.slice(1)}`, 'w')] }],
+-      },
+-      {
+-        container: host.current!,
+-        width: 240,
+-        scale: 1.6,
+-        hideTimeSignature: true,
+-        onPainted: (stamps) => onShown(stamps[0].paintedAt),
+-      },
+-    )
+-    rendered.current = handle
+-    return () => handle.destroy()
+-  }, [question, onShown])
+-
+-  useEffect(() => {
+-    rendered.current?.highlightNote(0, feedback.kind === 'right' ? 'correct' : feedback.kind)
+-  }, [feedback])
+-
+-  return <div ref={host} className="mx-auto w-fit max-w-full [&_svg]:!h-auto [&_svg]:max-w-full" />
++function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (v: boolean) => void }) {
++  return (
++    <label className="flex items-center gap-2">
++      <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} />
++      {label}
++    </label>
++  )
+ }
+ 
+-export function PracticeScreen() {
+-  const { status: midiStatus, devices } = useMidiState()
+-  const { status, question, feedback, score, suggestStop, error, start, stop, shown, whenSaved } = usePractice()
+-  const { level, error: levelError, goTo } = useLevel(status === 'idle', whenSaved)
++function ReadingPractice({ track, connected }: { track: TrackId; connected: boolean }) {
++  const { status, question, step, feedback, score, suggestStop, error, start, stop, shown, whenSaved } = usePractice()
++  const { level, error: levelError, goTo } = useProgress(track, status === 'idle', whenSaved)
+   const [choice, setChoice] = useState<ClefChoice>('treble')
+-  const connected = midiStatus === 'ready' && devices.some((d) => d.connected)
++  const [fingering, setFingering] = useState(false)
++  const [readAhead, setReadAhead] = useState(true)
++  const busy = status !== 'idle'
++  const info = trackById(track)
+ 
+   return (
+-    <div className="text-center">
+-      <h1>Practice</h1>
+-
+-      {!connected && (
+-        <p className="mt-4 text-pencil" role="status">
+-          No MIDI keyboard detected. Plug it in, or check the <Link to="/debug" className="underline">Keyboard page</Link>.
+-        </p>
+-      )}
+-
++    <>
+       {question === null ? (
+         <div className="mt-6">
+           {score.notes > 0 && (
+             <p className="mb-6 text-xl">
+-              Session saved: {score.notes} {score.notes === 1 ? 'note' : 'notes'}, {score.firstTry} right first time.{' '}
++              Session saved: {score.notes} {score.notes === 1 ? 'exercise' : 'exercises'}, {score.firstTry} right first time.{' '}
+               <Link to="/stats" className="underline">
+                 See statistics
+               </Link>
+             </p>
+           )}
+ 
++          <p className="mb-4 text-muted">{info.description}</p>
+           {level && <LevelPanel level={level} onGoTo={(index) => void goTo(index)} />}
+ 
++          {(track === 'notes' || track === 'hands') && (
++            <div className="mt-5 flex justify-center gap-6">
++              <Toggle label="Fingering hints" checked={fingering} onChange={setFingering} />
++              {track === 'hands' && <Toggle label="Show next measure" checked={readAhead} onChange={setReadAhead} />}
++            </div>
++          )}
++
+           <button
+             type="button"
+             className="btn mt-6 px-8 py-1 text-xl"
+-            disabled={!connected || !level || status !== 'idle'}
+-            onClick={() => level && void start({ mode: 'guided', levelIndex: level.progress.levelIndex })}
++            disabled={!connected || !level || busy}
++            onClick={() => {
++              if (!level) return
++              void start({ mode: 'guided', track, levelIndex: level.progress.levelIndex, fingering })
++            }}
+           >
+             {status === 'preparing' ? 'Preparing…' : 'Start session'}
+           </button>
+ 
+-          <div className="mt-10 border-t border-rule pt-5">
+-            <h2>Free drill</h2>
+-            <p className="mb-3 text-muted">Random notes, for as long as you like.</p>
+-            <div className="flex flex-wrap justify-center gap-2" role="group" aria-label="Clef">
+-              {CHOICES.map(([value, label]) => (
+-                <button key={value} type="button" className="btn" aria-pressed={choice === value} onClick={() => setChoice(value)}>
+-                  {label}
++          {track === 'notes' && (
++            <div className="mt-10 border-t border-rule pt-5">
++              <h2>Free drill</h2>
++              <p className="mb-3 text-muted">Random notes, for as long as you like.</p>
++              <div className="flex flex-wrap justify-center gap-2" role="group" aria-label="Clef">
++                {CHOICES.map(([value, label]) => (
++                  <button key={value} type="button" className="btn" aria-pressed={choice === value} onClick={() => setChoice(value)}>
++                    {label}
++                  </button>
++                ))}
++                <button
++                  type="button"
++                  className="btn ml-4"
++                  disabled={!connected || busy}
++                  onClick={() => void start({ mode: 'free', choice, fingering })}
++                >
++                  Start drill
+                 </button>
+-              ))}
+-              <button
+-                type="button"
+-                className="btn ml-4"
+-                disabled={!connected || status !== 'idle'}
+-                onClick={() => void start({ mode: 'free', choice })}
+-              >
+-                Start drill
+-              </button>
++              </div>
+             </div>
+-          </div>
++          )}
+         </div>
+       ) : (
+         <div className="mt-6">
+           <p className="min-h-6 text-muted italic">
+             {question.total !== null && `${question.number} of ${question.total} · ${question.reason}`}
+           </p>
+-          <NoteOnStaff key="staff" question={question} feedback={feedback} onShown={shown} />
++          <p>{question.drill.prompt}</p>
++          <DrillStaff
++            key={question.number}
++            drill={question.drill}
++            step={step}
++            wrong={feedback.kind === 'wrong'}
++            readAhead={readAhead && track === 'hands'}
++            onShown={shown}
++          />
+           <p className="min-h-8 text-xl" aria-live="polite">
+             {feedback.kind === 'wrong' && `You played ${prettyNoteName(midiToNoteName(feedback.played))}. Try again.`}
+-            {feedback.kind === 'right' && `${noteLabel(question.target.pitch, question.target.accidental)}, ${seconds(feedback.readingMs)}`}
++            {feedback.kind === 'right' && seconds(feedback.readingMs)}
+           </p>
+           <p className="mt-4 text-muted">
+-            {score.notes} {score.notes === 1 ? 'note' : 'notes'}, {score.firstTry} right first time
++            {score.notes} done, {score.firstTry} right first time
+           </p>
+           {suggestStop && (
+             <p className="mt-3 text-pencil" role="status">
+@@ -140,6 +134,39 @@ export function PracticeScreen() {
+             </p>
+           ),
+       )}
++    </>
++  )
++}
++
++export function PracticeScreen() {
++  const { status: midiStatus, devices } = useMidiState()
++  const [track, setTrack] = useState<AnyTrack>('notes')
++  const connected = midiStatus === 'ready' && devices.some((d) => d.connected)
++
++  return (
++    <div className="text-center">
++      <h1>Practice</h1>
++
++      {!connected && (
++        <p className="mt-4 text-pencil" role="status">
++          No MIDI keyboard detected. Plug it in, or check the <Link to="/debug" className="underline">Keyboard page</Link>.
++        </p>
++      )}
++
++      <div className="mt-5 flex flex-wrap justify-center gap-2" role="group" aria-label="Track">
++        {TABS.map(([value, label]) => (
++          <button key={value} type="button" className="btn" aria-pressed={track === value} onClick={() => setTrack(value)}>
++            {label}
++          </button>
++        ))}
++      </div>
++
++      {/* Changing track ends the running session: each panel has its own state. */}
++      {track === 'rhythm' ? (
++        <RhythmPractice connected={connected} />
++      ) : (
++        <ReadingPractice key={track} track={track} connected={connected} />
++      )}
+     </div>
+   )
+ }
+diff --git a/src/ui/screens/StatsScreen.tsx b/src/ui/screens/StatsScreen.tsx
+index ca36d79..408af99 100644
+--- a/src/ui/screens/StatsScreen.tsx
++++ b/src/ui/screens/StatsScreen.tsx
+@@ -9,6 +9,7 @@ import {
+   weeklyProgress,
+   type NoteStats,
+ } from '../../storage/index.ts'
++import { ExerciseStats, RhythmStats } from '../components/OtherStats.tsx'
+ import { ResponseTimeChart } from '../components/ResponseTimeChart.tsx'
+ import { StaffHeatmap } from '../components/StaffHeatmap.tsx'
+ import { noteLabel, percent, seconds, shortDate } from '../format.ts'
+@@ -36,7 +37,8 @@ function LastSession({ history }: { history: History }) {
+ 
+ function Report({ history }: { history: History }) {
+   const [itemId, setItemId] = useState('')
+-  const { attempts } = history
++  // Staff statistics are about single notes; other exercises have their own tables.
++  const attempts = history.attempts.filter((a) => a.itemId.startsWith('note:'))
+   const notes = statsPerNote(attempts)
+   const slowest = slowestNotes(attempts, 6)
+   const mastered = masteredNotes(attempts)
+@@ -46,7 +48,7 @@ function Report({ history }: { history: History }) {
+ 
+   return (
+     <>
+-      <LastSession history={history} />
++      <LastSession history={{ sessions: history.sessions, attempts }} />
+ 
+       <section className="mt-10 border-t border-rule pt-6">
+         <h2>Reading time on the staff</h2>
+@@ -130,6 +132,8 @@ function Report({ history }: { history: History }) {
+         </section>
+       </div>
+ 
++      <ExerciseStats attempts={history.attempts} />
++
+       <details className="mt-10 border-t border-rule pt-4">
+         <summary className="text-muted">Every note</summary>
+         <table className="ledger mt-2">
+@@ -191,6 +195,7 @@ export function StatsScreen() {
+         ) : (
+           <Report history={history} />
+         ))}
++      {!sample && <RhythmStats />}
+     </div>
+   )
+ }
+diff --git a/tests/curriculum-drills.test.ts b/tests/curriculum-drills.test.ts
+new file mode 100644
+index 0000000..e3118e5
+--- /dev/null
++++ b/tests/curriculum-drills.test.ts
+@@ -0,0 +1,118 @@
++import { describe, expect, it } from 'vitest'
++import { buildDrill, fingerFor, INTERVAL_SIZES, type Drill } from '../src/engine/drills.ts'
++import { createSession, currentExercise, recordAnswer } from '../src/engine/session.ts'
++import { TRACKS } from '../src/engine/tracks.ts'
++import { pressRun, runToAttempt, startRun } from '../src/engine/validators.ts'
++import { diatonicIndex } from '../src/notation/pitch.ts'
++import { seededRandom } from '../src/storage/sample.ts'
++
++/** Play a drill without mistakes, `gap` ms between steps. */
++function play(drill: Drill, gap = 500) {
++  let run = startRun(drill, 1000)
++  drill.steps.forEach((step, i) => {
++    step.tones.forEach((t) => (run = pressRun(run, t.midi, 1000 + gap * (i + 1)).run))
++  })
++  return runToAttempt(run, 's', 'e')
++}
++
++const lastMidi = (drill: Drill) => drill.steps.at(-1)!.tones[0].midi
++
++describe('curriculum', () => {
++  const ids = TRACKS.flatMap((t) => t.levels.flatMap((l) => l.itemIds))
++
++  it('starts on the anchor notes and covers both staves', () => {
++    const notes = TRACKS[0].levels
++    expect(notes[0].itemIds).toEqual(['note:treble:C4:natural', 'note:treble:G4:natural', 'note:bass:F3:natural'])
++    const all = notes.flatMap((l) => l.itemIds)
++    expect(new Set(all).size).toBe(all.length)
++    expect(all).toHaveLength(26)
++  })
++
++  it('can turn every item into a playable drill, many times over', () => {
++    const random = seededRandom(5)
++    for (let n = 0; n < 30; n++) {
++      for (const id of ids) {
++        const drill = buildDrill(id, { random, fingering: true })
++        expect(drill.steps.length).toBeGreaterThan(0)
++        expect(play(drill)).toMatchObject({ itemId: id, correct: true })
++      }
++    }
++  })
++
++  it('runs a whole session on every track', () => {
++    for (const track of TRACKS) {
++      const random = seededRandom(2)
++      let session = createSession({ attempts: [], now: 0, levels: track.levels, config: track.config, random })
++      for (let exercise = currentExercise(session); exercise; exercise = currentExercise(session)) {
++        session = recordAnswer(session, play(buildDrill(exercise.itemId, { random })))
++      }
++      expect(session.answers).toHaveLength(track.config.session.length)
++    }
++  })
++})
++
++describe('drills', () => {
++  const random = seededRandom(9)
++
++  it('spans the asked interval', () => {
++    for (let n = 0; n < 50; n++) {
++      for (const [name, size] of Object.entries(INTERVAL_SIZES)) {
++        const [a, b] = buildDrill(`interval:bass:${name}`, { random }).steps.map((s) => diatonicIndex(s.tones[0].pitch))
++        expect(Math.abs(a - b)).toBe(size)
++      }
++    }
++  })
++
++  it('keeps an accidental until the bar line, and no further', () => {
++    for (let n = 0; n < 20; n++) {
++      const carry = buildDrill('trap:carry:treble', { random })
++      expect(lastMidi(carry)).toBe(carry.steps[0].tones[0].midi)
++      const barline = buildDrill('trap:barline:treble', { random })
++      expect(Math.abs(lastMidi(barline) - barline.steps[0].tones[0].midi)).toBe(1)
++      const octave = buildDrill('trap:octave:bass', { random })
++      expect(Math.abs(lastMidi(octave) - octave.steps[0].tones[0].midi - 12)).toBe(1)
++    }
++  })
++
++  it('applies the key signature', () => {
++    expect(lastMidi(buildDrill('key:G:treble:F4'))).toBe(66)
++    expect(lastMidi(buildDrill('key:F:bass:B3'))).toBe(58)
++    expect(lastMidi(buildDrill('key:G:treble:C4'))).toBe(60)
++  })
++
++  it('numbers the five fingers of each hand', () => {
++    expect([fingerFor('right', 'C4'), fingerFor('right', 'G4'), fingerFor('left', 'C3'), fingerFor('left', 'G3')]).toEqual([1, 5, 5, 1])
++    expect(fingerFor('right', 'A4')).toBeUndefined()
++  })
++})
++
++describe('validators', () => {
++  const both = buildDrill('hands:both:pairs', { random: seededRandom(1) })
++  const [right, left] = both.steps[0].tones
++
++  it('accepts notes that arrive together, in any order', () => {
++    let run = startRun(both, 0)
++    const first = pressRun(run, left.midi, 500)
++    expect(first.result).toBe('partial')
++    run = first.run
++    const second = pressRun(run, right.midi, 540)
++    expect(second.result).toBe('step')
++    expect(second.run.missed[0]).toBe(false)
++  })
++
++  it('does not accept notes played one after the other as together', () => {
++    const first = pressRun(startRun(both, 0), left.midi, 500).run
++    const second = pressRun(first, right.midi, 1500)
++    expect(second.result).toBe('partial')
++    expect(pressRun(second.run, left.midi, 1550).run.missed[0]).toBe(true)
++  })
++
++  it('times an interval from the reference note to the answer', () => {
++    const drill = buildDrill('interval:treble:third', { random: seededRandom(4) })
++    let run = startRun(drill, 1000)
++    run = pressRun(run, drill.steps[0].tones[0].midi, 3000).run
++    run = pressRun(run, 1, 3400).run
++    run = pressRun(run, drill.steps[1].tones[0].midi, 3900).run
++    expect(runToAttempt(run, 's', 'e')).toMatchObject({ shownAt: 3000, firstPressAt: 3400, correct: false })
++  })
++})
+diff --git a/tests/engine-rhythm.test.ts b/tests/engine-rhythm.test.ts
+new file mode 100644
+index 0000000..556f213
+--- /dev/null
++++ b/tests/engine-rhythm.test.ts
+@@ -0,0 +1,54 @@
++import { describe, expect, it } from 'vitest'
++import { evaluateRhythm, onsetTimes, rhythmExercise, rhythmStatus, patternKey, RHYTHM_LEVELS } from '../src/engine/rhythm.ts'
++import { validateExercise } from '../src/notation/exercise.ts'
++import type { RhythmAttempt } from '../src/storage/types.ts'
++
++const press = (times: number[], midi = 60) => times.map((at) => ({ at, midi }))
++const onsets = [0, 1000, 2000, 3000]
++
++describe('patterns', () => {
++  it('fill their measures exactly', () => {
++    for (const level of RHYTHM_LEVELS) {
++      for (const pattern of level.patterns) {
++        expect(validateExercise(rhythmExercise(pattern, level.pitched))).toEqual([])
++      }
++    }
++  })
++
++  it('places onsets in time, skipping rests', () => {
++    const rests = RHYTHM_LEVELS[1].patterns[0]
++    expect(onsetTimes(rests, 60)).toEqual([0, 2000, 4000, 5000, 6000])
++  })
++
++  it('counts 6/8 in dotted quarters', () => {
++    const six = RHYTHM_LEVELS[4].patterns[0]
++    expect(onsetTimes(six, 60).at(-1)).toBeCloseTo(3000)
++  })
++})
++
++describe('timing', () => {
++  it('is clean within the tolerance', () => {
++    expect(evaluateRhythm(onsets, press([20, 980, 2040, 3000]))).toMatchObject({ clean: true, tendency: 'steady', meanAbsErrorMs: 20 })
++  })
++
++  it('tells rushing from dragging', () => {
++    expect(evaluateRhythm(onsets, press([-60, 940, 1940, 2940])).tendency).toBe('rushing')
++    expect(evaluateRhythm(onsets, press([70, 1070, 2070, 3070])).tendency).toBe('dragging')
++  })
++
++  it('counts missed, extra and wrong notes', () => {
++    expect(evaluateRhythm(onsets, press([0, 1000, 1500, 3000]))).toMatchObject({ missed: 1, extra: 1, clean: false })
++    expect(evaluateRhythm([0], press([0], 62), [60])).toMatchObject({ wrongPitch: 1, clean: false })
++    expect(evaluateRhythm(onsets, [])).toMatchObject({ missed: 4, meanErrorMs: null, tendency: null })
++  })
++
++  it('unlocks once every pattern was played cleanly and accurately', () => {
++    const level = RHYTHM_LEVELS[0]
++    const history: RhythmAttempt[] = Array.from({ length: 16 }, (_, i) => ({
++      id: i, sessionId: 's', patternId: patternKey(level, level.patterns[i % level.patterns.length]), at: i, tempo: 70,
++      clean: true, missed: 0, extra: 0, wrongPitch: 0, meanErrorMs: 0, meanAbsErrorMs: 40,
++    }))
++    expect(rhythmStatus(level, history).ready).toBe(true)
++    expect(rhythmStatus(level, history.slice(0, 5)).ready).toBe(false)
++  })
++})
+diff --git a/tests/engine-simulator.test.ts b/tests/engine-simulator.test.ts
+index 15ce89f..13ab17b 100644
+--- a/tests/engine-simulator.test.ts
++++ b/tests/engine-simulator.test.ts
+@@ -1,4 +1,5 @@
+ import { describe, expect, it } from 'vitest'
++import { DEFAULT_LEVELS } from '../src/engine/curriculum.ts'
+ import { AVERAGE_LEARNER, simulate } from '../src/engine/simulator.ts'
+ 
+ const mean = (values: number[]) => values.reduce((a, b) => a + b, 0) / values.length
+@@ -12,7 +13,7 @@ describe('simulated learners', () => {
+   it('improves and reaches the last level', () => {
+     for (const seed of SEEDS) {
+       const { days, levelIndex } = simulate({ days: 60, seed })
+-      expect(levelIndex).toBe(4)
++      expect(levelIndex).toBe(DEFAULT_LEVELS.length - 1)
+       expect(mean(days.slice(-10).map((d) => d.accuracy))).toBeGreaterThan(0.9)
+       expect(days.every((d) => d.exercises === 100)).toBe(true)
+     }
+diff --git a/tests/practice.test.ts b/tests/practice.test.ts
+index cce8789..5247f91 100644
+--- a/tests/practice.test.ts
++++ b/tests/practice.test.ts
+@@ -1,9 +1,7 @@
+ import { describe, expect, it } from 'vitest'
+-import { notePool, pickNote, press, startTrial, toAttempt } from '../src/engine/practice.ts'
++import { notePool, pickNote } from '../src/engine/practice.ts'
+ import { seededRandom } from '../src/storage/sample.ts'
+ 
+-const G4 = { clef: 'treble', pitch: 'G4', midi: 67 } as const
+-
+ describe('pickNote', () => {
+   it('stays in the chosen clef', () => {
+     expect(notePool('bass').every((n) => n.clef === 'bass')).toBe(true)
+@@ -21,36 +19,3 @@ describe('pickNote', () => {
+   })
+ })
+ 
+-describe('trial', () => {
+-  it('records a right first answer', () => {
+-    const { trial, result } = press(startTrial(G4, 1000), 67, 2200)
+-    expect(result).toBe('right')
+-    expect(toAttempt(trial, 's', 'e')).toMatchObject({
+-      itemId: 'note:treble:G4:natural',
+-      shownAt: 1000,
+-      firstPressAt: 2200,
+-      correct: true,
+-      tries: 1,
+-    })
+-  })
+-
+-  it('keeps the time of the first press after a mistake', () => {
+-    const wrong = press(startTrial(G4, 1000), 69, 1800)
+-    expect(wrong.result).toBe('wrong')
+-    const right = press(wrong.trial, 67, 3000)
+-    expect(toAttempt(right.trial, 's', 'e')).toMatchObject({
+-      firstPressAt: 1800,
+-      playedNotes: [69, 67],
+-      correct: false,
+-      tries: 2,
+-    })
+-  })
+-
+-  it('ignores a key pressed before the note was on screen', () => {
+-    expect(press(startTrial(G4, 1000), 67, 999).result).toBe('ignored')
+-  })
+-
+-  it('refuses to record an unfinished trial', () => {
+-    expect(() => toAttempt(startTrial(G4, 1000), 's', 'e')).toThrow()
+-  })
+-})
+diff --git a/tests/storage-repository.test.ts b/tests/storage-repository.test.ts
+index c3dc660..1232c7e 100644
+--- a/tests/storage-repository.test.ts
++++ b/tests/storage-repository.test.ts
+@@ -41,10 +41,17 @@ describe('DexieAttemptRepository', () => {
+ })
+ 
+ describe('progress', () => {
+-  it('starts at the first level and keeps what is saved', async () => {
++  it('starts empty and keeps each track apart', async () => {
+     const repo = new DexieAttemptRepository(createDb('test-progress'))
+-    expect(await repo.progress()).toEqual({ levelIndex: 0, highestIndex: 0 })
+-    await repo.saveProgress({ levelIndex: 1, highestIndex: 2 })
+-    expect(await repo.progress()).toEqual({ levelIndex: 1, highestIndex: 2 })
++    expect(await repo.trackProgress()).toEqual({})
++    await repo.saveTrackProgress('notes', { levelIndex: 1, highestIndex: 2 })
++    await repo.saveTrackProgress('rhythm', { levelIndex: 0, highestIndex: 0 })
++    expect((await repo.trackProgress()).notes).toEqual({ levelIndex: 1, highestIndex: 2 })
++  })
++
++  it('carries over progress saved before there were tracks', async () => {
++    const db = createDb('test-legacy')
++    await db.settings.put({ key: 'progress', value: { levelIndex: 2, highestIndex: 4 } })
++    expect(await new DexieAttemptRepository(db).trackProgress()).toEqual({ notes: { levelIndex: 3, highestIndex: 6 } })
+   })
+ })

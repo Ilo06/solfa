@@ -57,6 +57,29 @@ export interface Progress {
   highestIndex: number
 }
 
+/** Progress of each curriculum track, by track id. */
+export type TrackProgress = Partial<Record<string, Progress>>
+
+/** One rhythm exercise. Kept apart from note attempts: its measure is timing, not reading time. */
+export interface NewRhythmAttempt {
+  sessionId: string
+  patternId: string
+  at: number
+  tempo: number
+  /** Every onset played in time (and at the right pitch), with no extra press. */
+  clean: boolean
+  missed: number
+  extra: number
+  wrongPitch: number
+  /** Signed mean error of matched onsets: negative = early. Null when nothing matched. */
+  meanErrorMs: number | null
+  meanAbsErrorMs: number | null
+}
+
+export interface RhythmAttempt extends NewRhythmAttempt {
+  id: number
+}
+
 export function itemIdFor(clef: Clef, pitch: string, accidental: Accidental = 'natural'): string {
   return `note:${clef}:${pitch}:${accidental}`
 }

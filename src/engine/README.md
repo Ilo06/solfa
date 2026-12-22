@@ -23,11 +23,15 @@ All numbers are in `config.ts`. Strength and schedules are recomputed from the a
 - A session never exceeds its length, even with many mistakes.
 - Fatigue compares early and late answers on known notes only.
 
+## Curriculum
+- `curriculum.ts` (notes ladder) and `tracks.ts` (all reading tracks): levels as lists of item ids.
+- `drills.ts`: item id -> what is drawn and what must be pressed. `validators.ts`: checks the presses.
+- `rhythm.ts`: patterns, timing evaluation and unlock rules. Rhythm attempts have their own table.
+
 ## Not covered yet
-Chords, arpeggios and rhythm (including timing error), accidental levels (stage 5), and a specific
-response to "fast but wrong".
+Chords and arpeggios (stage 6), and a specific response to "fast but wrong".
 
 `simulator.ts` (import it directly) plays a crude fake learner. It checks that the rules react as
 intended, not how fast a person learns.
 
-The Practice screen uses these through `state/practice.ts` (sessions) and `state/level.ts` (level and unlocking).
+The Practice screen uses these through `state/practice.ts` (sessions) and `state/progress.ts` (level and unlocking).

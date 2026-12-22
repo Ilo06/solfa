@@ -8,6 +8,8 @@
 
 import {
   Accidental,
+  Annotation,
+  AnnotationVerticalJustify,
   Barline,
   BarlineType,
   Beam,
@@ -154,6 +156,12 @@ export function renderExercise(exercise: Exercise, options: RenderOptions): Rend
                 staveNote.addModifier(new Accidental(ACCIDENTAL_CODE[tone.accidental]), toneIndex)
               }
             })
+            if (event.kind === 'note' && event.finger !== undefined) {
+              const hint = new Annotation(String(event.finger))
+              const below = exercise.clef === 'grand' ? voiceInfo.hand === 'left' : clef === 'bass'
+              hint.setVerticalJustification(below ? AnnotationVerticalJustify.BOTTOM : AnnotationVerticalJustify.TOP)
+              staveNote.addModifier(hint, 0)
+            }
             return staveNote
           })
 
@@ -231,7 +239,7 @@ export function renderExercise(exercise: Exercise, options: RenderOptions): Rend
   const haloLayer = document.createElementNS(SVG_NS, 'g')
   haloLayer.setAttribute('class', 'sf-halos')
 
-  const lastMeasure = exercise.measures.length - 1
+  const lastMeasure = options.continues ? -1 : exercise.measures.length - 1
 
   verticals.forEach(({ system, layout }) => {
     let x = leftMargin

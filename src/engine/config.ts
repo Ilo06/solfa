@@ -40,6 +40,8 @@ export interface EngineConfig {
   session: {
     /** Exercises in a session: roughly 10 to 15 minutes. */
     length: number
+    /** The session also ends after this long, however many exercises are left. */
+    maxDurationMs: number
     mix: { warmup: number; weak: number; new: number; stretch: number }
     maxNewItems: number
     /** A wrong item comes back this many exercises later. */
@@ -92,6 +94,7 @@ export const DEFAULT_ENGINE_CONFIG: Readonly<EngineConfig> = {
   },
   session: {
     length: 100,
+    maxDurationMs: 15 * 60_000,
     mix: { warmup: 0.15, weak: 0.5, new: 0.25, stretch: 0.1 },
     maxNewItems: 3,
     repeatAfter: 3,
