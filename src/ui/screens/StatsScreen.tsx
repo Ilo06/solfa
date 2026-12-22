@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router'
 import { useHistory, type History } from '../../state/stats.ts'
 import {
   lastSessionSummary,
@@ -20,18 +21,29 @@ function LastSession({ history }: { history: History }) {
   const s = lastSessionSummary(history.sessions, history.attempts)
   if (!s) return null
   const change = s.medianChangeMs
-  const day = new Date(s.startedAt).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })
-  const minutes = Math.max(1, Math.round(s.durationMs / 60_000))
+  const figures = [
+    [seconds(s.medianMs), 'median reading time'],
+    [percent(s.accuracy), 'right first time'],
+    [String(s.attempts), s.attempts === 1 ? 'note read' : 'notes read'],
+  ]
 
   return (
-    <p className="mx-auto mt-4 max-w-[62ch] text-center text-xl">
-      Last session, {day}: {s.attempts} {s.attempts === 1 ? 'note' : 'notes'} in {minutes}{' '}
-      {minutes === 1 ? 'minute' : 'minutes'}, {percent(s.accuracy)} right first time, median reading time{' '}
-      {seconds(s.medianMs)}
-      {change !== null &&
-        (Math.abs(change) < 50 ? ', the same as the time before' : `, ${seconds(Math.abs(change))} ${change < 0 ? 'faster' : 'slower'} than the time before`)}
-      .{s.slowest && ` Slowest: ${noteName(s.slowest)}.`}
-    </p>
+    <section className="mt-6 text-center" aria-label="Last session">
+      <h2>Last session, {shortDate(s.startedAt)}</h2>
+      <dl className="mt-3 grid grid-cols-3 gap-3">
+        {figures.map(([value, label]) => (
+          <div key={label} className="flex flex-col-reverse">
+            <dt className="text-base text-muted">{label}</dt>
+            <dd className="text-3xl">{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {change !== null && Math.abs(change) >= 50 && (
+        <p className="mt-2 text-muted">
+          {seconds(Math.abs(change))} {change < 0 ? 'faster' : 'slower'} than the time before
+        </p>
+      )}
+    </section>
   )
 }
 
@@ -49,6 +61,42 @@ function Report({ history }: { history: History }) {
   return (
     <>
       <LastSession history={{ sessions: history.sessions, attempts }} />
+
+      <div className="mt-10 grid gap-10 border-t border-rule pt-6 md:grid-cols-2">
+        <section>
+          <h2 className="mb-2">Work on next</h2>
+          {slowest.length === 0 && <p className="italic text-muted">A note appears here after three timed answers.</p>}
+          <ol>
+            {slowest.map((n) => (
+              <li key={n.itemId} className="flex items-end">
+                <span>{noteName(n)}</span>
+                <span className="leader" />
+                <span>{seconds(n.medianMs)}</span>
+              </li>
+            ))}
+          </ol>
+          <Link to="/" className="btn btn-primary mt-4 inline-block">
+            Practice now
+          </Link>
+        </section>
+        <section>
+          <h2 className="mb-2">Mastered notes</h2>
+          {mastered.length === 0 ? (
+            <p className="italic text-muted">None yet. A note needs at least 90% right and a median under 2 s.</p>
+          ) : (
+            (['treble', 'bass'] as const).map((clef) => {
+              const names = mastered.filter((n) => n.clef === clef).map((n) => noteLabel(n.pitch, n.accidental))
+              return (
+                names.length > 0 && (
+                  <p key={clef}>
+                    <span className="italic">{clef === 'treble' ? 'Treble' : 'Bass'}:</span> {names.join(', ')}
+                  </p>
+                )
+              )
+            })
+          )}
+        </section>
+      </div>
 
       <section className="mt-10 border-t border-rule pt-6">
         <h2>Reading time on the staff</h2>
@@ -98,39 +146,6 @@ function Report({ history }: { history: History }) {
           </table>
         </details>
       </section>
-
-      <div className="mt-10 grid gap-10 border-t border-rule pt-6 md:grid-cols-2">
-        <section>
-          <h2 className="mb-2">Slowest notes</h2>
-          {slowest.length === 0 && <p className="italic text-muted">A note appears here after three timed answers.</p>}
-          <ol>
-            {slowest.map((n) => (
-              <li key={n.itemId} className="flex items-end">
-                <span>{noteName(n)}</span>
-                <span className="leader" />
-                <span>{seconds(n.medianMs)}</span>
-              </li>
-            ))}
-          </ol>
-        </section>
-        <section>
-          <h2 className="mb-2">Mastered notes</h2>
-          {mastered.length === 0 ? (
-            <p className="italic text-muted">None yet. A note needs at least 90% right and a median under 2 s.</p>
-          ) : (
-            (['treble', 'bass'] as const).map((clef) => {
-              const names = mastered.filter((n) => n.clef === clef).map((n) => noteLabel(n.pitch, n.accidental))
-              return (
-                names.length > 0 && (
-                  <p key={clef}>
-                    <span className="italic">{clef === 'treble' ? 'Treble' : 'Bass'}:</span> {names.join(', ')}
-                  </p>
-                )
-              )
-            })
-          )}
-        </section>
-      </div>
 
       <ExerciseStats attempts={history.attempts} />
 

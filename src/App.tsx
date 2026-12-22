@@ -1,6 +1,5 @@
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router'
-import { DebugScreen } from './ui/screens/DebugScreen.tsx'
-import { NotationDemoScreen } from './ui/screens/NotationDemoScreen.tsx'
+import { SettingsScreen } from './ui/screens/SettingsScreen.tsx'
 import { PracticeScreen } from './ui/screens/PracticeScreen.tsx'
 import { StatsScreen } from './ui/screens/StatsScreen.tsx'
 
@@ -11,7 +10,7 @@ function App() {
   return (
     <BrowserRouter>
       <div className="mx-auto max-w-5xl px-3 pb-12 sm:px-6">
-        <header className="flex flex-wrap items-end justify-between gap-3 pt-5">
+        <header className="chrome flex flex-wrap items-end justify-between gap-3 pt-5">
           <span className="pb-1 text-3xl italic text-white">Solfa</span>
           <nav className="flex gap-1">
             <NavLink to="/" end className={linkClass}>
@@ -20,11 +19,8 @@ function App() {
             <NavLink to="/stats" className={linkClass}>
               Statistics
             </NavLink>
-            <NavLink to="/notation" className={linkClass}>
-              Notation
-            </NavLink>
-            <NavLink to="/debug" className={linkClass}>
-              Keyboard
+            <NavLink to="/settings" className={linkClass}>
+              Settings
             </NavLink>
           </nav>
         </header>
@@ -32,8 +28,7 @@ function App() {
           <Routes>
             <Route path="/" element={<PracticeScreen />} />
             <Route path="/stats" element={<StatsScreen />} />
-            <Route path="/notation" element={<NotationDemoScreen />} />
-            <Route path="/debug" element={<DebugScreen />} />
+            <Route path="/settings/:section?" element={<SettingsScreen />} />
           </Routes>
         </main>
       </div>

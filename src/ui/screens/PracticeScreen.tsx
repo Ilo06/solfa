@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import type { ClefChoice } from '../../engine/practice.ts'
 import { TRACKS, trackById, type TrackId } from '../../engine/tracks.ts'
@@ -37,6 +37,14 @@ function ReadingPractice({ track, connected }: { track: TrackId; connected: bool
   const busy = status !== 'idle'
   const info = trackById(track)
 
+  // The navigation is hidden during a session, so Escape is a second way out.
+  useEffect(() => {
+    if (!busy) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && stop()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [busy, stop])
+
   return (
     <>
       {question === null ? (
@@ -50,27 +58,27 @@ function ReadingPractice({ track, connected }: { track: TrackId; connected: bool
             </p>
           )}
 
-          <p className="mb-4 text-muted">{info.description}</p>
-          {level && <LevelPanel level={level} onGoTo={(index) => void goTo(index)} />}
-
-          {(track === 'notes' || track === 'hands') && (
-            <div className="mt-5 flex justify-center gap-6">
-              <Toggle label="Fingering hints" checked={fingering} onChange={setFingering} />
-              {track === 'hands' && <Toggle label="Show next measure" checked={readAhead} onChange={setReadAhead} />}
-            </div>
+          {level && (
+            <LevelPanel level={level} onGoTo={(index) => void goTo(index)}>
+              <p className="mt-1 text-center text-muted">{info.description}</p>
+              <div className="mt-5 text-center">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={!connected || busy}
+                  onClick={() => void start({ mode: 'guided', track, levelIndex: level.progress.levelIndex, fingering })}
+                >
+                  {status === 'preparing' ? 'Preparing…' : 'Start session'}
+                </button>
+              </div>
+              {(track === 'notes' || track === 'hands') && (
+                <div className="mt-3 flex justify-center gap-6 text-base">
+                  <Toggle label="Fingering hints" checked={fingering} onChange={setFingering} />
+                  {track === 'hands' && <Toggle label="Show next measure" checked={readAhead} onChange={setReadAhead} />}
+                </div>
+              )}
+            </LevelPanel>
           )}
-
-          <button
-            type="button"
-            className="btn mt-6 px-8 py-1 text-xl"
-            disabled={!connected || !level || busy}
-            onClick={() => {
-              if (!level) return
-              void start({ mode: 'guided', track, levelIndex: level.progress.levelIndex, fingering })
-            }}
-          >
-            {status === 'preparing' ? 'Preparing…' : 'Start session'}
-          </button>
 
           {track === 'notes' && (
             <div className="mt-10 border-t border-rule pt-5">
@@ -95,11 +103,14 @@ function ReadingPractice({ track, connected }: { track: TrackId; connected: bool
           )}
         </div>
       ) : (
-        <div className="mt-6">
+        <div data-session className="flex min-h-[60vh] flex-col justify-center">
+          {question.total !== null && (
+            <progress className="session-progress" value={question.number - 1} max={question.total} aria-label="Session progress" />
+          )}
           <p className="min-h-6 text-muted italic">
             {question.total !== null && `${question.number} of ${question.total} · ${question.reason}`}
           </p>
-          <p>{question.drill.prompt}</p>
+          <p className="text-2xl">{question.drill.prompt}</p>
           <DrillStaff
             key={question.number}
             drill={question.drill}
@@ -108,7 +119,7 @@ function ReadingPractice({ track, connected }: { track: TrackId; connected: bool
             readAhead={readAhead && track === 'hands'}
             onShown={shown}
           />
-          <p className="min-h-8 text-xl" aria-live="polite">
+          <p className={`min-h-10 text-2xl ${feedback.kind === 'wrong' ? 'text-pencil' : 'text-good'}`} aria-live="polite">
             {feedback.kind === 'wrong' && `You played ${prettyNoteName(midiToNoteName(feedback.played))}. Try again.`}
             {feedback.kind === 'right' && seconds(feedback.readingMs)}
           </p>
@@ -120,8 +131,8 @@ function ReadingPractice({ track, connected }: { track: TrackId; connected: bool
               Your accuracy and speed are dropping. This is a good moment to stop.
             </p>
           )}
-          <button type="button" className="btn mt-3" onClick={stop}>
-            Stop
+          <button type="button" className="btn mt-3 self-center" onClick={stop}>
+            Stop (Esc)
           </button>
         </div>
       )}
@@ -145,15 +156,15 @@ export function PracticeScreen() {
 
   return (
     <div className="text-center">
-      <h1>Practice</h1>
+      <h1 className="chrome">Practice</h1>
 
       {!connected && (
         <p className="mt-4 text-pencil" role="status">
-          No MIDI keyboard detected. Plug it in, or check the <Link to="/debug" className="underline">Keyboard page</Link>.
+          No MIDI keyboard detected. Plug it in, or check the <Link to="/settings" className="underline">keyboard settings</Link>.
         </p>
       )}
 
-      <div className="mt-5 flex flex-wrap justify-center gap-2" role="group" aria-label="Track">
+      <div className="chrome mt-5 flex flex-wrap justify-center gap-2" role="group" aria-label="Track">
         {TABS.map(([value, label]) => (
           <button key={value} type="button" className="btn" aria-pressed={track === value} onClick={() => setTrack(value)}>
             {label}

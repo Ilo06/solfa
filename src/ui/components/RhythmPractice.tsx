@@ -109,11 +109,13 @@ export function RhythmPractice({ connected }: { connected: boolean }) {
           </button>
         </>
       ) : (
-        <>
+        <div data-session className="flex min-h-[60vh] flex-col items-center justify-center">
           <p className="text-muted italic">
             {question.pitched ? 'Play the written notes in time.' : 'Tap the rhythm on any single key.'} Count-in first.
           </p>
-          <RhythmStaff question={question} phase={phase} />
+          <div className="w-full">
+            <RhythmStaff question={question} phase={phase} />
+          </div>
           <div className="mt-2 flex min-h-8 items-center justify-center gap-3" aria-live="off">
             {phase.kind === 'look' && <span className="italic text-muted">Look ahead…</span>}
             {phase.kind === 'beat' &&
@@ -138,7 +140,7 @@ export function RhythmPractice({ connected }: { connected: boolean }) {
           <button type="button" className="btn mt-3" onClick={stop}>
             Stop
           </button>
-        </>
+        </div>
       )}
       {[error, levelError].map((text) => text && <p key={text} role="alert" className="mt-4 text-pencil">{text}</p>)}
     </div>

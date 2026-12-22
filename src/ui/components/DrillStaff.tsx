@@ -28,7 +28,7 @@ export function DrillStaff({ drill, step, wrong, readAhead, onShown }: Props) {
     const handle = renderExercise(exercise, {
       container: host.current!,
       width: single ? 240 : exercise.measures.length > 1 ? 560 : 360,
-      scale: single ? 1.6 : 1.3,
+      scale: single ? 2.2 : 1.8,
       hideTimeSignature: true,
       continues: from + count < drill.exercise.measures.length,
       onPainted: (stamps) => onShown(stamps[0].paintedAt),
