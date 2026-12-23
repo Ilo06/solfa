@@ -10,6 +10,7 @@ describe('parseMidiMessage', () => {
     expect(parseMidiMessage([0x90, 60, 100], source)).toEqual({
       type: 'noteOn',
       midiNote: 60,
+      velocity: 100,
       name: 'C4',
       enharmonicName: null,
       timestamp: 1234.5,

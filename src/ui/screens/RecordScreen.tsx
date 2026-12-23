@@ -1,0 +1,102 @@
+import { useEffect, useState } from 'react'
+import { Link } from 'react-router'
+import { midiManager, useMidiMonitor, useMidiState } from '../../state/midi.ts'
+import { useRecorder } from '../../state/recorder.ts'
+import { Keyboard } from '../components/Keyboard.tsx'
+
+function clock(seconds: number): string {
+  const s = Math.floor(seconds)
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+}
+
+function usePedal(): boolean {
+  const [down, setDown] = useState(() => midiManager.isSustainDown())
+  useEffect(() => midiManager.onPedal((e) => setDown(e.down)), [])
+  return down
+}
+
+export function RecordScreen() {
+  const { status, devices } = useMidiState()
+  const { activeNotes } = useMidiMonitor()
+  const pedal = usePedal()
+  const r = useRecorder()
+  const connected = status === 'ready' && devices.some((d) => d.connected)
+
+  useEffect(() => {
+    void midiManager.init()
+  }, [])
+
+  return (
+    <div className="flex flex-col gap-6 text-center">
+      <h1>Record</h1>
+
+      {!connected && (
+        <p className="text-pencil" role="status">
+          No MIDI keyboard detected. Plug it in, or check the <Link to="/settings" className="underline">keyboard settings</Link>.
+        </p>
+      )}
+
+      <div>
+        {r.recording ? (
+          <button type="button" className="btn btn-primary" onClick={() => void r.stop()}>
+            Stop · {clock(r.elapsed)}
+          </button>
+        ) : (
+          <button type="button" className="btn btn-primary" disabled={!connected || !r.ready} onClick={r.record}>
+            {r.ready ? 'Record' : 'Loading piano…'}
+          </button>
+        )}
+        <div className="mt-3 flex flex-wrap justify-center gap-6 text-base">
+          <label className="flex items-center gap-2">
+            <input type="checkbox" checked={r.monitor} onChange={(e) => r.setMonitor(e.target.checked)} />
+            Hear the piano while playing
+          </label>
+          <span className={pedal ? 'text-good' : 'text-muted'}>Sustain pedal: {pedal ? 'down' : 'up'}</span>
+        </div>
+        {!r.soundOn && <p className="mt-2 text-muted italic">Click anywhere to turn the sound on.</p>}
+      </div>
+
+      <Keyboard active={activeNotes} />
+
+      <section className="border-t border-rule pt-3 text-left">
+        <h2 className="mb-2">Recordings</h2>
+        {r.takes.length === 0 ? (
+          <p className="italic text-muted">Nothing recorded yet.</p>
+        ) : (
+          <ul>
+            {r.takes.map((take) => (
+              <li key={take.id} className="flex flex-wrap items-center gap-2 border-b border-rule py-2">
+                <span className="mr-auto">
+                  {new Date(take.createdAt).toLocaleString()} · {clock(take.duration)}
+                </span>
+                {r.playingId === take.id ? (
+                  <button type="button" className="btn" onClick={r.stopPlayback}>
+                    Stop
+                  </button>
+                ) : (
+                  <button type="button" className="btn" disabled={!r.ready || r.recording} onClick={() => void r.play(take)}>
+                    Play
+                  </button>
+                )}
+                <button type="button" className="btn" disabled={!r.ready} onClick={() => void r.download(take)}>
+                  Download WAV
+                </button>
+                <button type="button" className="btn" onClick={() => void r.remove(take.id)}>
+                  Delete
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      {r.error && (
+        <p role="alert" className="text-pencil">
+          {r.error}
+        </p>
+      )}
+
+      <p className="text-sm text-muted">Piano: Salamander Grand by Alexander Holm, CC BY 3.0.</p>
+    </div>
+  )
+}

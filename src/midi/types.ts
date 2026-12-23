@@ -13,14 +13,20 @@ export type MidiStatus =
 
 export type MidiNoteEventType = 'noteOn' | 'noteOff'
 
-/**
- * A note event coming from a MIDI input.
- * Velocity is deliberately not exposed: dynamics are out of scope for Solfa.
- */
+/** The sustain (damper) pedal, MIDI control change 64. */
+export interface MidiPedalEvent {
+  down: boolean
+  /** Same clock as performance.now(). */
+  timestamp: number
+}
+
+/** A note event coming from a MIDI input. */
 export interface MidiNoteEvent {
   type: MidiNoteEventType
   /** MIDI note number, 0-127 (60 = C4). */
   midiNote: number
+  /** 1-127 for a note-on, 0 for a note-off. Only used for sound: exercises ignore dynamics. */
+  velocity: number
   /** Sharp spelling, e.g. "C#4" (naturals are the same in both spellings). */
   name: string
   /** Flat spelling for black keys ("Db4"), null for natural notes. */

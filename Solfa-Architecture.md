@@ -82,7 +82,7 @@ Rules:
 - Emit typed events: `{ type: 'noteOn' | 'noteOff', midiNote, name, timestamp }`.
 - Use the MIDI message timestamp, not the time your handler runs.
 - Handle "Web MIDI unavailable" and "permission denied".
-- Velocity is ignored (your keyboard has none, and dynamics are out of scope).
+- Velocity is ignored by exercises (dynamics are out of scope); the Record screen uses it for sound only.
 
 ### `notation/`
 - Wrapper around VexFlow: `renderExercise(exercise, options)`, `highlightNote(index, state)`.

@@ -1,4 +1,5 @@
 import { LEGACY_LEVEL_INDEX } from '../engine/curriculum.ts'
+import type { NewTake, Take } from '../recording/take.ts'
 import { createDb, type SolfaDb } from './db.ts'
 import type { Attempt, NewAttempt, NewRhythmAttempt, Progress, RhythmAttempt, Session, TrackProgress } from './types.ts'
 
@@ -85,5 +86,26 @@ export class DexieAttemptRepository implements AttemptRepository, ProgressReposi
 
   sessions(): Promise<Session[]> {
     return this.db.sessions.orderBy('startedAt').toArray()
+  }
+}
+
+export class DexieTakeRepository {
+  private readonly db: SolfaDb
+
+  constructor(db: SolfaDb = createDb()) {
+    this.db = db
+  }
+
+  async addTake(take: NewTake): Promise<void> {
+    await this.db.takes.add({ ...take })
+  }
+
+  /** Newest first. */
+  takes(): Promise<Take[]> {
+    return this.db.takes.orderBy('createdAt').reverse().toArray()
+  }
+
+  async deleteTake(id: number): Promise<void> {
+    await this.db.takes.delete(id)
   }
 }

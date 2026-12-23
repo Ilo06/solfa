@@ -1,6 +1,6 @@
 export { createDb } from './db.ts'
 export type { SolfaDb } from './db.ts'
-export { DexieAttemptRepository } from './repositories.ts'
+export { DexieAttemptRepository, DexieTakeRepository } from './repositories.ts'
 export type { AttemptRepository, ProgressRepository, RhythmRepository } from './repositories.ts'
 export * from './stats.ts'
 export { sampleHistory, seededRandom } from './sample.ts'

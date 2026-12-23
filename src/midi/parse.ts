@@ -37,6 +37,7 @@ export function parseMidiMessage(
   return {
     type,
     midiNote,
+    velocity: type === 'noteOn' ? velocity : 0,
     name: midiToNoteName(midiNote, 'sharp'),
     enharmonicName: pair ? midiToNoteName(midiNote, 'flat') : null,
     timestamp: source.timestamp,
@@ -45,4 +46,14 @@ export function parseMidiMessage(
     deviceId: source.deviceId,
     deviceName: source.deviceName,
   }
+}
+
+const CONTROL_CHANGE = 0xb0
+const SUSTAIN_CONTROLLER = 64
+
+/** The sustain pedal position, or null for any other message. Values from 64 up mean "down". */
+export function parseSustainMessage(data: ArrayLike<number> | null | undefined): boolean | null {
+  if (!data || data.length < 3) return null
+  if ((data[0] & 0xf0) !== CONTROL_CHANGE || data[1] !== SUSTAIN_CONTROLLER) return null
+  return data[2] >= 64
 }

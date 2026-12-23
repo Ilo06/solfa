@@ -1,5 +1,6 @@
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router'
 import { SettingsScreen } from './ui/screens/SettingsScreen.tsx'
+import { RecordScreen } from './ui/screens/RecordScreen.tsx'
 import { PracticeScreen } from './ui/screens/PracticeScreen.tsx'
 import { StatsScreen } from './ui/screens/StatsScreen.tsx'
 
@@ -16,6 +17,9 @@ function App() {
             <NavLink to="/" end className={linkClass}>
               Practice
             </NavLink>
+            <NavLink to="/record" className={linkClass}>
+              Record
+            </NavLink>
             <NavLink to="/stats" className={linkClass}>
               Statistics
             </NavLink>
@@ -27,6 +31,7 @@ function App() {
         <main className="page px-5 py-10 sm:px-14">
           <Routes>
             <Route path="/" element={<PracticeScreen />} />
+            <Route path="/record" element={<RecordScreen />} />
             <Route path="/stats" element={<StatsScreen />} />
             <Route path="/settings/:section?" element={<SettingsScreen />} />
           </Routes>

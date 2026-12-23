@@ -1,5 +1,5 @@
-import { parseMidiMessage } from './parse.ts'
-import type { MidiInputDevice, MidiManagerState, MidiNoteEvent } from './types.ts'
+import { parseMidiMessage, parseSustainMessage } from './parse.ts'
+import type { MidiInputDevice, MidiManagerState, MidiNoteEvent, MidiPedalEvent } from './types.ts'
 
 type MidiRequester = { requestMIDIAccess?: Navigator['requestMIDIAccess'] }
 type NoteListener = (event: MidiNoteEvent) => void
@@ -54,6 +54,27 @@ export class MidiManager {
     }
   }
 
+  private pedalDown = false
+  private readonly pedalListeners = new Set<(event: MidiPedalEvent) => void>()
+
+  /** Current sustain pedal position, for listeners that start while it is already held. */
+  isSustainDown(): boolean {
+    return this.pedalDown
+  }
+
+  onPedal(listener: (event: MidiPedalEvent) => void): () => void {
+    this.pedalListeners.add(listener)
+    return () => {
+      this.pedalListeners.delete(listener)
+    }
+  }
+
+  private setPedal(down: boolean, timestamp: number): void {
+    if (down === this.pedalDown) return
+    this.pedalDown = down
+    for (const listener of this.pedalListeners) listener({ down, timestamp })
+  }
+
   onNote(listener: NoteListener): () => void {
     this.noteListeners.add(listener)
     return () => {
@@ -99,6 +120,8 @@ export class MidiManager {
   /** Listen to one input, or to every input when id is null. */
   selectDevice(id: string | null): void {
     if (id === this.state.selectedDeviceId) return
+    // The release of a pedal held on the previous input would be filtered out.
+    this.setPedal(false, performance.now())
     this.setState({ selectedDeviceId: id })
   }
 
@@ -111,6 +134,8 @@ export class MidiManager {
       this.access = null
     }
     this.noteListeners.clear()
+    this.pedalListeners.clear()
+    this.pedalDown = false
     this.setState({ ...INITIAL_STATE })
   }
 
@@ -125,12 +150,20 @@ export class MidiManager {
     })
 
     this.setState({ devices })
+    // An unplugged keyboard can never send its pedal release.
+    if (!devices.some((d) => d.connected)) this.setPedal(false, performance.now())
   }
 
   private handleMessage(input: MIDIInput, event: MIDIMessageEvent): void {
     const receivedAt = performance.now()
     const { selectedDeviceId } = this.state
     if (selectedDeviceId !== null && selectedDeviceId !== input.id) return
+
+    const sustain = parseSustainMessage(event.data)
+    if (sustain !== null) {
+      this.setPedal(sustain, event.timeStamp)
+      return
+    }
 
     const note = parseMidiMessage(event.data, {
       timestamp: event.timeStamp,
