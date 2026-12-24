@@ -31,6 +31,17 @@ function getAudio(): Audio {
 /** Silence before playback, so the first tiles can be seen falling. */
 const COUNT_IN = 2
 
+const OFFSET_KEY = 'solfa.tileOffsetMs'
+
+/** Browser storage can be unavailable; the offset then starts at zero. */
+function loadOffset(): number {
+  try {
+    return Number(localStorage.getItem(OFFSET_KEY)) || 0
+  } catch {
+    return 0
+  }
+}
+
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 export function useRecorder() {
@@ -43,6 +54,8 @@ export function useRecorder() {
   const [playingId, setPlayingId] = useState<number | null>(null)
   /** `done` is null when the browser cannot report progress. */
   const [downloading, setDownloading] = useState<{ id: number; done: number | null } | null>(null)
+  const [tileOffset, setTileOffset] = useState(loadOffset)
+  const offset = useRef(tileOffset)
   const [error, setError] = useState<string | null>(null)
 
   const current = useRef<{ startedAt: number; createdAt: number; events: TakeEvent[] } | null>(null)
@@ -221,16 +234,29 @@ export function useRecorder() {
     [playingId, refresh, stopPlayback],
   )
 
+  /** Positive shows the tiles earlier, negative later. */
+  const changeTileOffset = useCallback((ms: number) => {
+    offset.current = ms
+    setTileOffset(ms)
+    try {
+      localStorage.setItem(OFFSET_KEY, String(ms))
+    } catch {
+      // Not saved; it still applies until the page is closed.
+    }
+  }, [])
+
   const getFrame = useCallback(() => {
     const session = current.current
     if (session) return { events: session.events, now: (performance.now() - session.startedAt) / 1000, live: true }
     const playing = playback.current
-    if (playing) return { events: playing.take.events, now: getAudio().context.currentTime - playing.from, live: false }
+    if (playing) return { events: playing.take.events, now: getAudio().context.currentTime - playing.from + offset.current / 1000, live: false }
     return null
   }, [])
 
   return {
     getFrame,
+    tileOffset,
+    changeTileOffset,
     downloading,
     ready: samples !== null,
     soundOn,

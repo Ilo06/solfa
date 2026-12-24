@@ -60,6 +60,21 @@ export function RecordScreen() {
       </div>
 
       {(r.recording || r.playingId !== null) && <FallingTiles getFrame={r.getFrame} onKeys={setPlayedKeys} />}
+      {r.playingId !== null && (
+        <label className="flex items-center justify-center gap-2 text-sm text-muted">
+          Tiles later
+          <input
+            type="range"
+            min={-500}
+            max={500}
+            step={10}
+            value={r.tileOffset}
+            onChange={(e) => r.changeTileOffset(Number(e.target.value))}
+          />
+          earlier ({r.tileOffset} ms)
+        </label>
+      )}
+
       <Keyboard active={r.playingId !== null ? playedKeys : activeNotes} />
 
       <section className="border-t border-rule pt-3 text-left">
