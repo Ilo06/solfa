@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 import { midiManager, useMidiMonitor, useMidiState } from '../../state/midi.ts'
 import { useRecorder } from '../../state/recorder.ts'
+import { FallingTiles } from '../components/FallingTiles.tsx'
 import { Keyboard } from '../components/Keyboard.tsx'
 
 function clock(seconds: number): string {
@@ -20,6 +21,8 @@ export function RecordScreen() {
   const { activeNotes } = useMidiMonitor()
   const pedal = usePedal()
   const r = useRecorder()
+  const [playedKeys, setPlayedKeys] = useState<ReadonlySet<number>>(new Set())
+  const [confirmId, setConfirmId] = useState<number | null>(null)
   const connected = status === 'ready' && devices.some((d) => d.connected)
 
   useEffect(() => {
@@ -56,7 +59,8 @@ export function RecordScreen() {
         {!r.soundOn && <p className="mt-2 text-muted italic">Click anywhere to turn the sound on.</p>}
       </div>
 
-      <Keyboard active={activeNotes} />
+      {(r.recording || r.playingId !== null) && <FallingTiles getFrame={r.getFrame} onKeys={setPlayedKeys} />}
+      <Keyboard active={r.playingId !== null ? playedKeys : activeNotes} />
 
       <section className="border-t border-rule pt-3 text-left">
         <h2 className="mb-2">Recordings</h2>
@@ -78,12 +82,29 @@ export function RecordScreen() {
                     Play
                   </button>
                 )}
-                <button type="button" className="btn" disabled={!r.ready} onClick={() => void r.download(take)}>
+                <button type="button" className="btn" disabled={!r.ready || r.downloading !== null} onClick={() => void r.download(take)}>
                   Download WAV
                 </button>
-                <button type="button" className="btn" onClick={() => void r.remove(take.id)}>
-                  Delete
-                </button>
+                {confirmId === take.id ? (
+                  <>
+                    <button type="button" className="btn text-pencil" onClick={() => void r.remove(take.id)}>
+                      Confirm delete
+                    </button>
+                    <button type="button" className="btn" autoFocus onClick={() => setConfirmId(null)}>
+                      Cancel
+                    </button>
+                  </>
+                ) : (
+                  <button type="button" className="btn" onClick={() => setConfirmId(take.id)}>
+                    Delete
+                  </button>
+                )}
+                {r.downloading?.id === take.id && (
+                  <label className="flex w-full items-center gap-2 text-sm text-muted">
+                    Preparing WAV
+                    <progress className="flex-1" max={1} value={r.downloading.done ?? undefined} />
+                  </label>
+                )}
               </li>
             ))}
           </ul>

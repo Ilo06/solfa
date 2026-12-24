@@ -28,6 +28,9 @@ function getAudio(): Audio {
   return audio
 }
 
+/** Silence before playback, so the first tiles can be seen falling. */
+const COUNT_IN = 2
+
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 export function useRecorder() {
@@ -38,10 +41,12 @@ export function useRecorder() {
   const [recording, setRecording] = useState(false)
   const [elapsed, setElapsed] = useState(0)
   const [playingId, setPlayingId] = useState<number | null>(null)
+  /** `done` is null when the browser cannot report progress. */
+  const [downloading, setDownloading] = useState<{ id: number; done: number | null } | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   const current = useRef<{ startedAt: number; createdAt: number; events: TakeEvent[] } | null>(null)
-  const playback = useRef<{ voices: PianoVoice[]; timer: number } | null>(null)
+  const playback = useRef<{ voices: PianoVoice[]; timer: number; take: Take; from: number } | null>(null)
 
   const refresh = useCallback(() => repository.takes().then(setTakes, (e) => setError(message(e))), [])
 
@@ -175,9 +180,10 @@ export function useRecorder() {
       stopPlayback()
       const { context, output } = getAudio()
       await context.resume()
-      const voices = scheduleTake(context, output, samples, take, context.currentTime + 0.05)
-      const timer = window.setTimeout(stopPlayback, (take.duration + 3) * 1000)
-      playback.current = { voices, timer }
+      const voices = scheduleTake(context, output, samples, take, context.currentTime + COUNT_IN)
+      const from = context.currentTime + COUNT_IN
+      const timer = window.setTimeout(stopPlayback, (COUNT_IN + take.duration + 3) * 1000)
+      playback.current = { voices, timer, take, from }
       setPlayingId(take.id)
     },
     [samples, stopPlayback],
@@ -186,8 +192,12 @@ export function useRecorder() {
   const download = useCallback(
     async (take: Take) => {
       if (!samples) return
+      setError(null)
+      setDownloading({ id: take.id, done: null })
       try {
-        const url = URL.createObjectURL(await renderWav(take, samples))
+        const wav = await renderWav(take, samples, (done) => setDownloading({ id: take.id, done }))
+        setDownloading({ id: take.id, done: 1 })
+        const url = URL.createObjectURL(wav)
         const link = document.createElement('a')
         link.href = url
         link.download = `solfa-${new Date(take.createdAt).toISOString().slice(0, 19).replace(/:/g, '-')}.wav`
@@ -195,6 +205,8 @@ export function useRecorder() {
         window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
       } catch (e) {
         setError(message(e))
+      } finally {
+        setDownloading(null)
       }
     },
     [samples],
@@ -209,7 +221,17 @@ export function useRecorder() {
     [playingId, refresh, stopPlayback],
   )
 
+  const getFrame = useCallback(() => {
+    const session = current.current
+    if (session) return { events: session.events, now: (performance.now() - session.startedAt) / 1000, live: true }
+    const playing = playback.current
+    if (playing) return { events: playing.take.events, now: getAudio().context.currentTime - playing.from, live: false }
+    return null
+  }, [])
+
   return {
+    getFrame,
+    downloading,
     ready: samples !== null,
     soundOn,
     monitor,

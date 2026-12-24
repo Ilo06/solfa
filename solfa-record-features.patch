@@ -1,0 +1,294 @@
+diff --git a/src/audio/render.ts b/src/audio/render.ts
+index 461c21c..ae91b11 100644
+--- a/src/audio/render.ts
++++ b/src/audio/render.ts
+@@ -21,13 +21,22 @@ export function scheduleTake(
+ }
+ 
+ /** Render a take to a WAV file, faster than real time. */
+-export async function renderWav(take: NewTake, samples: Samples): Promise<Blob> {
++export async function renderWav(take: NewTake, samples: Samples, onProgress?: (done: number) => void): Promise<Blob> {
+   const context = new OfflineAudioContext(2, Math.ceil((take.duration + TAIL) * SAMPLE_RATE), SAMPLE_RATE)
+   // Headroom: encodeWav normalises afterwards.
+   const master = context.createGain()
+   master.gain.value = 0.2
+   master.connect(context.destination)
+   scheduleTake(context, master, samples, take, 0)
++  // Pause at regular points to report progress. Firefox cannot, so no progress is reported there.
++  if (onProgress && 'suspend' in context) {
++    for (let step = 1; step < 20; step++) {
++      void context.suspend(((take.duration + TAIL) * step) / 20).then(() => {
++        onProgress(step / 20)
++        void context.resume()
++      })
++    }
++  }
+   const audio = await context.startRendering()
+   return new Blob([encodeWav([audio.getChannelData(0), audio.getChannelData(1)], SAMPLE_RATE)], { type: 'audio/wav' })
+ }
+diff --git a/src/recording/spans.ts b/src/recording/spans.ts
+new file mode 100644
+index 0000000..57830da
+--- /dev/null
++++ b/src/recording/spans.ts
+@@ -0,0 +1,26 @@
++import type { TakeEvent } from './take.ts'
++
++export interface Span {
++  midi: number
++  start: number
++  /** Null while the key is still held. */
++  end: number | null
++}
++
++/** How long each key was held. The pedal is ignored: tiles show what the fingers do. */
++export function keySpans(events: readonly TakeEvent[]): Span[] {
++  const spans: Span[] = []
++  const held = new Map<number, Span>()
++  for (const e of events) {
++    if (e.type === 'pedal') continue
++    const previous = held.get(e.midi)
++    if (previous) previous.end = e.t
++    held.delete(e.midi)
++    if (e.type === 'on') {
++      const span: Span = { midi: e.midi, start: e.t, end: null }
++      spans.push(span)
++      held.set(e.midi, span)
++    }
++  }
++  return spans
++}
+diff --git a/src/state/recorder.ts b/src/state/recorder.ts
+index d72578b..646511f 100644
+--- a/src/state/recorder.ts
++++ b/src/state/recorder.ts
+@@ -28,6 +28,9 @@ function getAudio(): Audio {
+   return audio
+ }
+ 
++/** Silence before playback, so the first tiles can be seen falling. */
++const COUNT_IN = 2
++
+ const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
+ 
+ export function useRecorder() {
+@@ -38,10 +41,12 @@ export function useRecorder() {
+   const [recording, setRecording] = useState(false)
+   const [elapsed, setElapsed] = useState(0)
+   const [playingId, setPlayingId] = useState<number | null>(null)
++  /** `done` is null when the browser cannot report progress. */
++  const [downloading, setDownloading] = useState<{ id: number; done: number | null } | null>(null)
+   const [error, setError] = useState<string | null>(null)
+ 
+   const current = useRef<{ startedAt: number; createdAt: number; events: TakeEvent[] } | null>(null)
+-  const playback = useRef<{ voices: PianoVoice[]; timer: number } | null>(null)
++  const playback = useRef<{ voices: PianoVoice[]; timer: number; take: Take; from: number } | null>(null)
+ 
+   const refresh = useCallback(() => repository.takes().then(setTakes, (e) => setError(message(e))), [])
+ 
+@@ -175,9 +180,10 @@ export function useRecorder() {
+       stopPlayback()
+       const { context, output } = getAudio()
+       await context.resume()
+-      const voices = scheduleTake(context, output, samples, take, context.currentTime + 0.05)
+-      const timer = window.setTimeout(stopPlayback, (take.duration + 3) * 1000)
+-      playback.current = { voices, timer }
++      const voices = scheduleTake(context, output, samples, take, context.currentTime + COUNT_IN)
++      const from = context.currentTime + COUNT_IN
++      const timer = window.setTimeout(stopPlayback, (COUNT_IN + take.duration + 3) * 1000)
++      playback.current = { voices, timer, take, from }
+       setPlayingId(take.id)
+     },
+     [samples, stopPlayback],
+@@ -186,8 +192,12 @@ export function useRecorder() {
+   const download = useCallback(
+     async (take: Take) => {
+       if (!samples) return
++      setError(null)
++      setDownloading({ id: take.id, done: null })
+       try {
+-        const url = URL.createObjectURL(await renderWav(take, samples))
++        const wav = await renderWav(take, samples, (done) => setDownloading({ id: take.id, done }))
++        setDownloading({ id: take.id, done: 1 })
++        const url = URL.createObjectURL(wav)
+         const link = document.createElement('a')
+         link.href = url
+         link.download = `solfa-${new Date(take.createdAt).toISOString().slice(0, 19).replace(/:/g, '-')}.wav`
+@@ -195,6 +205,8 @@ export function useRecorder() {
+         window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+       } catch (e) {
+         setError(message(e))
++      } finally {
++        setDownloading(null)
+       }
+     },
+     [samples],
+@@ -209,7 +221,17 @@ export function useRecorder() {
+     [playingId, refresh, stopPlayback],
+   )
+ 
++  const getFrame = useCallback(() => {
++    const session = current.current
++    if (session) return { events: session.events, now: (performance.now() - session.startedAt) / 1000, live: true }
++    const playing = playback.current
++    if (playing) return { events: playing.take.events, now: getAudio().context.currentTime - playing.from, live: false }
++    return null
++  }, [])
++
+   return {
++    getFrame,
++    downloading,
+     ready: samples !== null,
+     soundOn,
+     monitor,
+diff --git a/src/ui/components/FallingTiles.tsx b/src/ui/components/FallingTiles.tsx
+new file mode 100644
+index 0000000..08ffa57
+--- /dev/null
++++ b/src/ui/components/FallingTiles.tsx
+@@ -0,0 +1,80 @@
++import { useEffect, useRef } from 'react'
++import { isBlackKey } from '../../midi/index.ts'
++import { keySpans } from '../../recording/spans.ts'
++import type { TakeEvent } from '../../recording/take.ts'
++
++/** `live` tiles rise from the keys as you play; otherwise they fall onto them. */
++export interface TileFrame {
++  events: readonly TakeEvent[]
++  now: number
++  live: boolean
++}
++
++const SECONDS_SHOWN = 3
++
++/** Left edge and width of a key, as fractions, matching <Keyboard> (A0 to C8). */
++function keyBox(midi: number): [number, number] {
++  let before = 0
++  for (let m = 21; m < midi; m++) if (!isBlackKey(m)) before++
++  const white = 1 / 52
++  return isBlackKey(midi) ? [(before - 0.31) * white, 0.62 * white] : [before * white, white]
++}
++
++interface Props {
++  getFrame: () => TileFrame | null
++  /** Called when the set of keys reached by a falling tile changes. */
++  onKeys: (keys: ReadonlySet<number>) => void
++}
++
++export function FallingTiles({ getFrame, onKeys }: Props) {
++  const ref = useRef<HTMLCanvasElement>(null)
++
++  useEffect(() => {
++    const canvas = ref.current!
++    const ctx = canvas.getContext('2d')!
++    const style = getComputedStyle(canvas)
++    const white = style.getPropertyValue('--color-cover')
++    const black = style.getPropertyValue('--color-ink')
++    let last = ''
++    let id = 0
++
++    const draw = () => {
++      id = requestAnimationFrame(draw)
++      const ratio = window.devicePixelRatio || 1
++      const width = canvas.clientWidth
++      const height = canvas.clientHeight
++      canvas.width = width * ratio
++      canvas.height = height * ratio
++      ctx.scale(ratio, ratio)
++      const frame = getFrame()
++      if (!frame) return
++
++      const { events, now, live } = frame
++      const speed = height / SECONDS_SHOWN
++      const keys: number[] = []
++      for (const { midi, start, end } of keySpans(events)) {
++        const stop = end ?? now
++        const top = height - (live ? now - start : stop - now) * speed
++        const bottom = height - (live ? now - stop : start - now) * speed
++        if (!live && start <= now && stop > now) keys.push(midi)
++        if (bottom < 0 || top > height) continue
++        const [x, w] = keyBox(midi)
++        ctx.fillStyle = isBlackKey(midi) ? black : white
++        ctx.beginPath()
++        ctx.roundRect(x * width + 0.5, top, w * width - 1, Math.max(3, bottom - top - 1), 3)
++        ctx.fill()
++      }
++      if (keys.join() !== last) {
++        last = keys.join()
++        onKeys(new Set(keys))
++      }
++    }
++    draw()
++    return () => {
++      cancelAnimationFrame(id)
++      onKeys(new Set())
++    }
++  }, [getFrame, onKeys])
++
++  return <canvas ref={ref} className="-mb-6 h-72 w-full border-x border-transparent" role="img" aria-label="Note tiles" />
++}
+diff --git a/src/ui/screens/RecordScreen.tsx b/src/ui/screens/RecordScreen.tsx
+index de57d8c..7f39c81 100644
+--- a/src/ui/screens/RecordScreen.tsx
++++ b/src/ui/screens/RecordScreen.tsx
+@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
+ import { Link } from 'react-router'
+ import { midiManager, useMidiMonitor, useMidiState } from '../../state/midi.ts'
+ import { useRecorder } from '../../state/recorder.ts'
++import { FallingTiles } from '../components/FallingTiles.tsx'
+ import { Keyboard } from '../components/Keyboard.tsx'
+ 
+ function clock(seconds: number): string {
+@@ -20,6 +21,8 @@ export function RecordScreen() {
+   const { activeNotes } = useMidiMonitor()
+   const pedal = usePedal()
+   const r = useRecorder()
++  const [playedKeys, setPlayedKeys] = useState<ReadonlySet<number>>(new Set())
++  const [confirmId, setConfirmId] = useState<number | null>(null)
+   const connected = status === 'ready' && devices.some((d) => d.connected)
+ 
+   useEffect(() => {
+@@ -56,7 +59,8 @@ export function RecordScreen() {
+         {!r.soundOn && <p className="mt-2 text-muted italic">Click anywhere to turn the sound on.</p>}
+       </div>
+ 
+-      <Keyboard active={activeNotes} />
++      {(r.recording || r.playingId !== null) && <FallingTiles getFrame={r.getFrame} onKeys={setPlayedKeys} />}
++      <Keyboard active={r.playingId !== null ? playedKeys : activeNotes} />
+ 
+       <section className="border-t border-rule pt-3 text-left">
+         <h2 className="mb-2">Recordings</h2>
+@@ -78,12 +82,29 @@ export function RecordScreen() {
+                     Play
+                   </button>
+                 )}
+-                <button type="button" className="btn" disabled={!r.ready} onClick={() => void r.download(take)}>
++                <button type="button" className="btn" disabled={!r.ready || r.downloading !== null} onClick={() => void r.download(take)}>
+                   Download WAV
+                 </button>
+-                <button type="button" className="btn" onClick={() => void r.remove(take.id)}>
+-                  Delete
+-                </button>
++                {confirmId === take.id ? (
++                  <>
++                    <button type="button" className="btn text-pencil" onClick={() => void r.remove(take.id)}>
++                      Confirm delete
++                    </button>
++                    <button type="button" className="btn" autoFocus onClick={() => setConfirmId(null)}>
++                      Cancel
++                    </button>
++                  </>
++                ) : (
++                  <button type="button" className="btn" onClick={() => setConfirmId(take.id)}>
++                    Delete
++                  </button>
++                )}
++                {r.downloading?.id === take.id && (
++                  <label className="flex w-full items-center gap-2 text-sm text-muted">
++                    Preparing WAV
++                    <progress className="flex-1" max={1} value={r.downloading.done ?? undefined} />
++                  </label>
++                )}
+               </li>
+             ))}
+           </ul>
