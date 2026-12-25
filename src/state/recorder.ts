@@ -1,4 +1,6 @@
+import { Capacitor } from '@capacitor/core'
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { loadNativePiano, playNativeNote } from '../audio/native-piano.ts'
 import { saveFile } from './save-file.ts'
 import { loadSamples, playNote, type PianoVoice, type Samples } from '../audio/piano.ts'
 import { renderWav, scheduleTake } from '../audio/render.ts'
@@ -95,11 +97,16 @@ export function useRecorder() {
         sounding.delete(v)
       })
     tracker.pedal(midiManager.isSustainDown())
+    // Android: Web Audio in the WebView lags, so live notes are played natively.
+    const native = Capacitor.isNativePlatform()
+    if (native) loadNativePiano().catch((e) => setError(message(e)))
 
     const offNote = midiManager.onNote((e) => {
-      if (context.state !== 'running') return
+      if (!native && context.state !== 'running') return
       if (e.type === 'noteOff') return damp(tracker.noteOff(e.midiNote))
-      const voice = playNote(context, output, samples, e.midiNote, e.velocity)
+      const voice = native
+        ? playNativeNote(e.midiNote, e.velocity)
+        : playNote(context, output, samples, e.midiNote, e.velocity)
       sounding.add(voice)
       damp(tracker.noteOn(e.midiNote, voice))
     })
