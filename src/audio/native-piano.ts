@@ -19,7 +19,7 @@ export function playNativeNote(midi: number, velocity: number): PianoVoice {
     voice,
     sample,
     rate: 2 ** ((midi - sample) / 12),
-    volume: 0.6 * (0.15 + 0.85 * strength ** 1.6),
+    volume: 0.35 * (0.15 + 0.85 * strength ** 1.6),
   })
   return {
     release: () => void Piano.stop({ voice, fade: true }),

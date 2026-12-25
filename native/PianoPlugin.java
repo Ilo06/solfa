@@ -72,7 +72,7 @@ public class PianoPlugin extends Plugin {
             return;
         }
         pool.setVolume(stream, volume, volume);
-        handler.postDelayed(() -> fade(stream, volume * 0.85f), 15);
+        handler.postDelayed(() -> fade(stream, volume * 0.946f), 5);
     }
 
     @Override
