@@ -1,9 +1,11 @@
+import { Capacitor } from '@capacitor/core'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { nativeMidi } from '../midi/native.ts'
 import { LatencyTracker, MidiManager } from '../midi/index.ts'
 import type { LatencyStats, MidiManagerState, MidiNoteEvent } from '../midi/index.ts'
 
 /** One manager for the whole app. */
-export const midiManager = new MidiManager()
+export const midiManager = new MidiManager(Capacitor.isNativePlatform() ? nativeMidi : undefined)
 
 export function useMidiState(): MidiManagerState {
   return useSyncExternalStore(midiManager.subscribe, midiManager.getState, midiManager.getState)

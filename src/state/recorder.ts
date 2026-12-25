@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { saveFile } from './save-file.ts'
 import { loadSamples, playNote, type PianoVoice, type Samples } from '../audio/piano.ts'
 import { renderWav, scheduleTake } from '../audio/render.ts'
 import { SustainTracker } from '../recording/sustain.ts'
@@ -210,12 +211,7 @@ export function useRecorder() {
       try {
         const wav = await renderWav(take, samples, (done) => setDownloading({ id: take.id, done }))
         setDownloading({ id: take.id, done: 1 })
-        const url = URL.createObjectURL(wav)
-        const link = document.createElement('a')
-        link.href = url
-        link.download = `solfa-${new Date(take.createdAt).toISOString().slice(0, 19).replace(/:/g, '-')}.wav`
-        link.click()
-        window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+        await saveFile(wav, `solfa-${new Date(take.createdAt).toISOString().slice(0, 19).replace(/:/g, '-')}.wav`)
       } catch (e) {
         setError(message(e))
       } finally {
