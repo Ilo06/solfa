@@ -20,11 +20,18 @@ let audio: Audio | null = null
 
 function getAudio(): Audio {
   if (!audio) {
-    const context = new AudioContext({ latencyHint: 'interactive' })
+    // On Android live notes are native, so replay can afford a bigger buffer.
+    const context = new AudioContext({
+      latencyHint: Capacitor.isNativePlatform() ? 'playback' : 'interactive',
+    })
     // Big sustained chords would otherwise clip.
     const limiter = context.createDynamicsCompressor()
+    limiter.threshold.value = -12
+    limiter.knee.value = 0
+    limiter.ratio.value = 20
+    limiter.attack.value = 0.002
     const volume = context.createGain()
-    volume.gain.value = 0.6
+    volume.gain.value = 0.3
     volume.connect(limiter).connect(context.destination)
     audio = { context, output: volume }
   }
